@@ -1,0 +1,6 @@
+#!/bin/bash
+# Steam in gaming mode with GPU-only texture_from_pixmap emulation (NVIDIA).
+export NVTFP_STATS=1
+export NVTFP_NO_CPU=1
+export LD_PRELOAD="$HOME/.local/lib/steamwebhelper-nv-tfp-vk.so${LD_PRELOAD:+:$LD_PRELOAD}"
+exec steam -steamos3 -steampal -steamdeck -gamepadui -cef-force-gpu -cef-disable-xcomposite-workaround
