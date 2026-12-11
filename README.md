@@ -186,4 +186,9 @@ The pass-through hooks, the fake-pixmap table and the CPU fallback in `src/steam
 
 ## License
 
-Not decided yet. Part of the code is based on work by kjvkjvop-lang and 60plus, and their permission and preferred license have been requested in steam-for-linux#13372. Until then no license is granted.
+MIT, see [LICENSE](LICENSE), for everything **except**:
+
+- `src/original-cpu/`, which is code by kjvkjvop-lang and 60plus;
+- `src/steamwebhelper-nv-tfp-vk.c`, which contains parts of that code.
+
+Their permission and preferred license have been [requested in steam-for-linux#13372](https://github.com/ValveSoftware/steam-for-linux/issues/13372#issuecomment-7631553287). Until they answer, no license is granted for those files.
