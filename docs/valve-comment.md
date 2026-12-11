@@ -1,6 +1,6 @@
-<!-- Draft comment for ValveSoftware/steam-for-linux#13372. Not posted yet. -->
+<!-- Comment posted in ValveSoftware/steam-for-linux#13372. -->
 
-Following up on the `LD_PRELOAD` texture_from_pixmap shim posted here by @kjvkjvop-lang (with @60plus's `glXDestroyGLXPixmap` fix): I made a GPU-only version, since the CPU path was what made menus stutter.
+Following up on the `LD_PRELOAD` texture_from_pixmap shim posted here by kjvkjvop-lang (with 60plus's `glXDestroyGLXPixmap` fix): I made a GPU-only version, since the CPU path was what made menus stutter.
 
 **Why the CPU path is slow.** Each `glXBindTexImageEXT` becomes `XShmGetImage` (full readback through the X server) plus `glTexImage2D` (upload). At 5120x1440 that is about 7.3 ms per update, all on the CPU, many times per second while a menu animates.
 
@@ -28,4 +28,4 @@ So the helper imports with EGL, blits into Vulkan-allocated memory, and passes t
 
 Code, install script and limits: https://github.com/alessandrorebosio/steam-nvtfp
 
-**For Valve:** this shows the data is reachable without `GLX_EXT_texture_from_pixmap` on NVIDIA. The client could import window pixmaps natively through DRI3 `BuffersFromPixmap` and dma-buf import (EGL or Vulkan) when the GLX extension is missing, instead of falling back to the system composer and losing popup transparency. That would fix this for every NVIDIA user without any preload hack.
+**For Valve:** this shows the data is reachable without `GLX_EXT_texture_from_pixmap` on NVIDIA. The client could import window pixmaps natively through DRI3 `BuffersFromPixmap` and an EGL dma-buf import (Vulkan can't import Xwayland's compressed modifier on NVIDIA) when the GLX extension is missing, instead of falling back to the system composer and losing popup transparency. That would fix this for every NVIDIA user without any preload hack.
