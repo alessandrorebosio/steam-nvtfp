@@ -188,6 +188,4 @@ The pass-through hooks, the fake-pixmap table and the CPU fallback in `src/steam
 
 ## License
 
-MIT, see [LICENSE](LICENSE). kjvkjvop-lang [agreed to MIT](https://github.com/ValveSoftware/steam-for-linux/issues/13372#issuecomment-7631678025) for the original shim.
-
-The one exception is the `glXDestroyGLXPixmap` lifecycle fix by 60plus, used in `src/original-cpu/` and `src/steamwebhelper-nv-tfp-vk.c`. Their permission has been [requested in steam-for-linux#13372](https://github.com/ValveSoftware/steam-for-linux/issues/13372#issuecomment-7631553287); until they answer, no license is granted for those parts.
+MIT, see [LICENSE](LICENSE). kjvkjvop-lang [agreed to MIT](https://github.com/ValveSoftware/steam-for-linux/issues/13372#issuecomment-7631678025) for the original shim, and 60plus [released their lifecycle fix under MIT](https://github.com/60plus/SteamOS_Nvidia_Installer/blob/v0.3.2/THIRD_PARTY.md).
