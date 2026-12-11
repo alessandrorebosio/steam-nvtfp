@@ -6,7 +6,7 @@ Workaround for the **black boxes behind Steam popups on NVIDIA** (Steam Gaming M
 
 | Before | After |
 |---|---|
-| <img src="docs/img/before.jpg" alt="Black box behind the Controller Connected toast" width="380"> | <img src="docs/img/after.jpg" alt="Controller Connected toast with a transparent background" width="380"> |
+| <img src="docs/img/before-toast.jpg" alt="Black box behind the Controller Connected toast" width="380"> | <img src="docs/img/after-toast.jpg" alt="Controller Connected toast with a transparent background" width="380"> |
 | The "Controller Connected" toast sits on an opaque black box. | Same toast with steam-nvtfp: the background shows through. |
 
 ## The problem
