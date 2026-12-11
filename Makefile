@@ -15,7 +15,7 @@ HELPER  := $(BUILD)/nvtfp-helper
 HARNESS := $(BUILD)/test/steamwebhelper
 BENCH   := $(BUILD)/bench/steamwebhelper
 
-.PHONY: all install uninstall test bench clean
+.PHONY: all install uninstall test test-games bench clean
 
 all: $(SHIM) $(HELPER)
 
@@ -40,6 +40,20 @@ $(BENCH): tests/bench.c | $(BUILD)/bench
 test: all $(HARNESS)
 	cd $(BUILD)/test && NVTFP_STATS=1 NVTFP_NO_CPU=1 NVTFP_HELPER=$(abspath $(HELPER)) \
 		LD_PRELOAD=$(abspath $(SHIM)) ./steamwebhelper
+
+# Checks that games are not affected by the shim. No GPU or X server needed.
+PROBE := $(BUILD)/test/libprobe-next.so
+GAMES := $(BUILD)/test/test-games
+
+$(PROBE): tests/probe-next.c | $(BUILD)/test
+	$(CC) $(CFLAGS) -shared -fPIC $< -ldl -o $@
+
+$(GAMES): tests/test-games.c | $(BUILD)/test
+	$(CC) $(CFLAGS) $< -o $@
+
+test-games: $(SHIM) $(PROBE) $(GAMES)
+	LD_PRELOAD="$(abspath $(SHIM)):$(abspath $(PROBE))" $(GAMES)
+	SteamAppId=440 LD_PRELOAD="$(abspath $(SHIM)):$(abspath $(PROBE))" $(GAMES) --check-scrub
 
 # 5120x1440 full-pixmap updates, GPU path vs CPU fallback.
 bench: all $(BENCH)

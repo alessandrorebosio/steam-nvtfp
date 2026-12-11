@@ -44,6 +44,7 @@
 #include <xcb/xcb.h>
 #include <xcb/dri3.h>
 #include <signal.h>
+#include <link.h>
 
 static int is_main = 0;
 
@@ -62,9 +63,46 @@ static int has_type_arg(void) {
     return 0;
 }
 
+/* Remove this library from LD_PRELOAD, so that processes started from here
+ * (the game and everything it launches) no longer load it. */
+static void scrub_ld_preload(void) {
+    Dl_info di;
+    if (!dladdr((void *)scrub_ld_preload, &di) || !di.dli_fname) return;
+    const char *self = strrchr(di.dli_fname, '/');
+    self = self ? self + 1 : di.dli_fname;
+    const char *lp = getenv("LD_PRELOAD");
+    if (!lp || !strstr(lp, self)) return;
+    char *in = strdup(lp), *out = calloc(strlen(lp) + 1, 1);
+    if (!in || !out) { free(in); free(out); return; }
+    char *save = NULL;
+    for (char *tok = strtok_r(in, ": ", &save); tok; tok = strtok_r(NULL, ": ", &save)) {
+        const char *base = strrchr(tok, '/');
+        base = base ? base + 1 : tok;
+        if (strcmp(base, self) == 0) continue;
+        if (*out) strcat(out, ":");
+        strcat(out, tok);
+    }
+    if (*out) setenv("LD_PRELOAD", out, 1);
+    else unsetenv("LD_PRELOAD");
+    free(in);
+    free(out);
+}
+
+static int env_set(const char *name) {
+    const char *v = getenv(name);
+    return v && *v && strcmp(v, "0") != 0;
+}
+
 __attribute__((constructor))
 static void init_nv_tfp(void) {
-    if (!program_invocation_short_name || strcmp(program_invocation_short_name, "steamwebhelper") != 0)
+    int webhelper = program_invocation_short_name &&
+                    strcmp(program_invocation_short_name, "steamwebhelper") == 0;
+    /* Steam sets SteamAppId/SteamGameId for games and their launch chain
+     * (reaper, Proton, the runtime container). Nothing there needs this
+     * library: drop it so the game itself starts without it. */
+    if (!webhelper && (env_set("SteamAppId") || env_set("SteamGameId")))
+        scrub_ld_preload();
+    if (!webhelper)
         return;
     is_main = !has_type_arg();
 }
@@ -796,9 +834,42 @@ void *glXGetProcAddress(const unsigned char *name) {
     return hook_sym((const char*)name, p);
 }
 
+/* dlsym(RTLD_NEXT, sym) must find the next definition after the object
+ * that called it. Because this library replaces dlsym, glibc sees this
+ * library as the caller, so a hook library loaded after it (the Steam
+ * overlay, MangoHud, ...) would get its own function back and recurse
+ * forever. Look the symbol up object by object, after the real caller. */
+static void *next_after(void *caller, const char *symbol) {
+    Dl_info ci;
+    struct link_map *cl = NULL;
+    if (!dladdr1(caller, &ci, (void **)&cl, RTLD_DL_LINKMAP) || !cl)
+        return orig_dlsym(RTLD_NEXT, symbol);
+    for (struct link_map *l = cl->l_next; l; l = l->l_next) {
+        if (!l->l_name || !*l->l_name) continue;
+        void *h = dlopen(l->l_name, RTLD_LAZY | RTLD_NOLOAD);
+        if (!h) continue;
+        void *p = orig_dlsym(h, symbol);
+        dlclose(h);
+        if (!p) continue;
+        Dl_info pi;
+        struct link_map *pl = NULL;
+        if (dladdr1(p, &pi, (void **)&pl, RTLD_DL_LINKMAP) && pl == l) return p;
+    }
+    /* Not found: let glibc set dlerror(), but never hand the caller its own symbol. */
+    void *p = orig_dlsym(RTLD_NEXT, symbol);
+    if (p) {
+        Dl_info pi;
+        struct link_map *pl = NULL;
+        if (dladdr1(p, &pi, (void **)&pl, RTLD_DL_LINKMAP) && pl == cl) return NULL;
+    }
+    return p;
+}
+
 void *dlsym(void *handle, const char *symbol) {
+    void *caller = __builtin_return_address(0);
     init_orig();
-    void *p = orig_dlsym(handle, symbol);
+    void *p = (handle == RTLD_NEXT && !is_main && symbol) ? next_after(caller, symbol)
+                                                          : orig_dlsym(handle, symbol);
     if (is_main && symbol && p) {
         if (strcmp(symbol, "glXGetProcAddressARB") == 0) { real_gpa_arb = p; return glXGetProcAddressARB; }
         if (strcmp(symbol, "glXGetProcAddress") == 0) { real_gpa = p; return glXGetProcAddress; }

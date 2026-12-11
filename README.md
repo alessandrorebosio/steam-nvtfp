@@ -127,6 +127,8 @@ With the default launcher (`NVTFP_STATS=1`) you should see `GPU helper ready` an
 
 `make test` builds a small program named `steamwebhelper`, runs it with the library preloaded and checks the copied pixels. It needs a running X server (Xwayland) on an NVIDIA GPU. `make bench` measures full 5120x1440 updates on the GPU path and on the CPU fallback.
 
+`make test-games` checks that games are not affected: a hook library preloaded after the shim must still resolve `dlsym(RTLD_NEXT)` correctly, and with `SteamAppId` set the shim must remove itself from `LD_PRELOAD`. It needs no GPU or X server.
+
 ## Uninstall
 
 ```bash
@@ -158,7 +160,7 @@ Set them in `~/.local/bin/steam-launcher-nvtfp`.
 ## Known limits and risks
 
 - **It is an `LD_PRELOAD` hack on a closed-source binary.** Any Steam client update can change how `steamwebhelper` uses GLX and break it. In the worst case Steam fails to start: uninstall as described above.
-- **The preload is inherited by child processes, games included.** The library interposes `dlsym` in every process that loads it; outside the main `steamwebhelper` it only passes calls through, but it is still loaded. 32-bit processes print `wrong ELF class: ELFCLASS64` and ignore it. If a game or an anti-cheat misbehaves, uninstall and compare.
+- **Games.** Steam passes `LD_PRELOAD` on to the games it starts. The library keeps out of their way in two steps: in any process where Steam has set `SteamAppId` or `SteamGameId` (the game and its launch chain: reaper, Proton, the runtime container) it removes itself from `LD_PRELOAD`, so the game's own processes start without it; and where it is still loaded, its `dlsym` replacement resolves `dlsym(RTLD_NEXT, …)` from the real caller, so hook libraries loaded after it (Steam overlay, MangoHud) do not get their own function back. Earlier versions did neither, which could crash games at start. 32-bit processes print `wrong ELF class: ELFCLASS64` and ignore the library. Anti-cheat software may still object to an unknown preload in the launch chain: if a game misbehaves, uninstall and compare.
 - **Tested on a single setup** (see above).
 - **With `NVTFP_NO_CPU=1`, a popup whose GPU path fails stays black** instead of falling back to the slower CPU copy. Remove that line from the launcher if you prefer the fallback.
 - **It is not an official fix.** The real fix belongs to NVIDIA (expose `GLX_EXT_texture_from_pixmap` under Xwayland) or to Valve (import pixmaps through DRI3/dma-buf without depending on that extension). Remove this workaround once either ships.
@@ -172,7 +174,7 @@ src/nvtfp-proto.h                wire protocol between the two
 src/original-cpu/                historical reference: the community CPU shim and an XDamage CPU variant
 steam-launcher-nvtfp             launcher used by the systemd override
 systemd/nvtfp.conf               override for steam-launcher.service
-tests/                           functional test and benchmark
+tests/                           functional test, benchmark and game-safety test
 docs/                            drafts of upstream comments
 ```
 
