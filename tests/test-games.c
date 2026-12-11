@@ -4,10 +4,12 @@
  *
  *   test-games               with the shim and tests/probe-next.c preloaded:
  *                            a hook library loaded after the shim must still
- *                            resolve dlsym(RTLD_NEXT) past itself.
+ *                            resolve dlsym(RTLD_NEXT) past itself, also when
+ *                            it wraps dlopen() (like the Steam overlay).
  *   test-games --check-scrub with SteamAppId set: the shim must have removed
  *                            itself from LD_PRELOAD.
  */
+#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,5 +25,11 @@ int main(int argc, char **argv) {
         return 0;
     }
     puts("OK: dlsym(RTLD_NEXT) from a hook library loaded after the shim resolved past it");
+    void *h = dlopen("libm.so.6", RTLD_NOW);
+    if (!h || !dlsym(h, "cos")) {
+        fprintf(stderr, "FAILED: dlopen()/dlsym() through a dlopen hook did not work\n");
+        return 1;
+    }
+    puts("OK: a dlopen() hook that calls dlsym(RTLD_NEXT) does not recurse (Steam overlay case)");
     return 0;
 }

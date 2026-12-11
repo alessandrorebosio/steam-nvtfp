@@ -44,9 +44,9 @@
 #include <xcb/xcb.h>
 #include <xcb/dri3.h>
 #include <signal.h>
-#include <link.h>
 
-static int is_main = 0;
+/* hidden, not static: read by the dlsym entry stub written in assembly */
+__attribute__((visibility("hidden"))) int is_main = 0;
 
 static int has_type_arg(void) {
     int fd = open("/proc/self/cmdline", O_RDONLY);
@@ -131,7 +131,7 @@ typedef struct {
 typedef unsigned long XID_;
 typedef struct { short x, y; unsigned short width, height; } XRect_;
 
-static void *(*orig_dlsym)(void*, const char*) = NULL;
+__attribute__((visibility("hidden"))) void *(*orig_dlsym)(void*, const char*) = NULL;
 static void *(*real_gpa)(const unsigned char*) = NULL;
 static void *(*real_gpa_arb)(const unsigned char*) = NULL;
 static const char *(*real_qes)(void*, int) = NULL;
@@ -834,43 +834,47 @@ void *glXGetProcAddress(const unsigned char *name) {
     return hook_sym((const char*)name, p);
 }
 
-/* dlsym(RTLD_NEXT, sym) must find the next definition after the object
- * that called it. Because this library replaces dlsym, glibc sees this
- * library as the caller, so a hook library loaded after it (the Steam
- * overlay, MangoHud, ...) would get its own function back and recurse
- * forever. Look the symbol up object by object, after the real caller. */
-static void *next_after(void *caller, const char *symbol) {
-    Dl_info ci;
-    struct link_map *cl = NULL;
-    if (!dladdr1(caller, &ci, (void **)&cl, RTLD_DL_LINKMAP) || !cl)
-        return orig_dlsym(RTLD_NEXT, symbol);
-    for (struct link_map *l = cl->l_next; l; l = l->l_next) {
-        if (!l->l_name || !*l->l_name) continue;
-        void *h = dlopen(l->l_name, RTLD_LAZY | RTLD_NOLOAD);
-        if (!h) continue;
-        void *p = orig_dlsym(h, symbol);
-        dlclose(h);
-        if (!p) continue;
-        Dl_info pi;
-        struct link_map *pl = NULL;
-        if (dladdr1(p, &pi, (void **)&pl, RTLD_DL_LINKMAP) && pl == l) return p;
-    }
-    /* Not found: let glibc set dlerror(), but never hand the caller its own symbol. */
-    void *p = orig_dlsym(RTLD_NEXT, symbol);
-    if (p) {
-        Dl_info pi;
-        struct link_map *pl = NULL;
-        if (dladdr1(p, &pi, (void **)&pl, RTLD_DL_LINKMAP) && pl == cl) return NULL;
-    }
-    return p;
-}
+/* dlsym() entry point.
+ *
+ * Outside the main steamwebhelper process (games, their launch chain, every
+ * other child of Steam) this library must be invisible. A C wrapper is not:
+ * glibc resolves dlsym(RTLD_NEXT, ...) relative to the return address of the
+ * dlsym() call, which would then point into this library instead of the real
+ * caller. A hook library loaded after this one (the Steam overlay, MangoHud)
+ * would get its own function back and recurse until the stack overflows.
+ * So the stub jumps (not calls) into the real dlsym(): the return address on
+ * the stack is still the caller's, and glibc sees the true caller.
+ *
+ * Only in the main steamwebhelper process, where the GLX entry points must be
+ * replaced, does it go through nvtfp_dlsym_main() below (unchanged path). */
+__attribute__((visibility("hidden"))) void nvtfp_init_orig(void) { init_orig(); }
+__attribute__((visibility("hidden"))) void *nvtfp_dlsym_main(void *handle, const char *symbol);
 
-void *dlsym(void *handle, const char *symbol) {
-    void *caller = __builtin_return_address(0);
+__asm__(
+    ".text\n"
+    ".globl dlsym\n"
+    ".type dlsym, @function\n"
+    "dlsym:\n"
+    "    cmpl $0, is_main(%rip)\n"
+    "    jne nvtfp_dlsym_main\n"
+    "    movq orig_dlsym(%rip), %rax\n"
+    "    testq %rax, %rax\n"
+    "    jnz 1f\n"
+    "    pushq %rdi\n"
+    "    pushq %rsi\n"
+    "    subq $8, %rsp\n"          /* keep the stack 16-byte aligned for the call */
+    "    call nvtfp_init_orig\n"
+    "    addq $8, %rsp\n"
+    "    popq %rsi\n"
+    "    popq %rdi\n"
+    "    movq orig_dlsym(%rip), %rax\n"
+    "1:  jmp *%rax\n"
+    ".size dlsym, .-dlsym\n");
+
+void *nvtfp_dlsym_main(void *handle, const char *symbol) {
     init_orig();
-    void *p = (handle == RTLD_NEXT && !is_main && symbol) ? next_after(caller, symbol)
-                                                          : orig_dlsym(handle, symbol);
-    if (is_main && symbol && p) {
+    void *p = orig_dlsym(handle, symbol);
+    if (symbol && p) {
         if (strcmp(symbol, "glXGetProcAddressARB") == 0) { real_gpa_arb = p; return glXGetProcAddressARB; }
         if (strcmp(symbol, "glXGetProcAddress") == 0) { real_gpa = p; return glXGetProcAddress; }
         return hook_sym(symbol, p);
