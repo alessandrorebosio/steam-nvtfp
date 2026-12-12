@@ -1,5 +1,1 @@
 build/
-*.o
-*.so
-nvtfp-helper
-steamwebhelper

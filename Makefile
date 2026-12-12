@@ -1,73 +1,74 @@
 # steam-nvtfp: GPU-only GLX_EXT_texture_from_pixmap emulation for Steam on NVIDIA + Xwayland.
 # Everything installs into the user's home. Nothing here needs root.
+# PREFIX, LIBDIR, BINDIR and UNITDIR are passed on to the scripts; their defaults are in paths.sh.
 
-PREFIX  ?= $(HOME)/.local
-LIBDIR  ?= $(PREFIX)/lib
-BINDIR  ?= $(PREFIX)/bin
-UNITDIR ?= $(HOME)/.config/systemd/user/steam-launcher.service.d
+CC     ?= gcc
+CFLAGS ?= -O2 -Wall -Wextra
+BUILD  := build
+T      := $(BUILD)/test
 
-CC      ?= gcc
-CFLAGS  ?= -O2 -Wall
-BUILD   := build
-
-SHIM    := $(BUILD)/steamwebhelper-nv-tfp-vk.so
-HELPER  := $(BUILD)/nvtfp-helper
-HARNESS := $(BUILD)/test/steamwebhelper
-BENCH   := $(BUILD)/bench/steamwebhelper
+SHIM   := $(BUILD)/steamwebhelper-nv-tfp-vk.so
+HELPER := $(BUILD)/nvtfp-helper
+BENCH  := $(BUILD)/bench/steamwebhelper
 
 .PHONY: all install uninstall test test-games bench clean
 
 all: $(SHIM) $(HELPER)
 
-$(SHIM): src/steamwebhelper-nv-tfp-vk.c src/nvtfp-proto.h | $(BUILD)
-	$(CC) $(CFLAGS) -shared -fPIC $< -ldl -lpthread -o $@
+# No X11 or GL libraries here: the shim finds them at run time (see shim.h).
+# No LTO: the dlsym() entry point is top-level assembly.
+$(SHIM): $(wildcard src/shim-*.c) src/shim.h src/nvtfp-proto.h | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(LDFLAGS) -fno-lto -fvisibility=hidden -shared -fPIC $(filter %.c,$^) -ldl -lpthread -o $@
 
 $(HELPER): src/nvtfp-helper.c src/nvtfp-proto.h | $(BUILD)
-	$(CC) $(CFLAGS) $< -o $@ -lEGL -lGL -lvulkan
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(LDFLAGS) $< -o $@ -lEGL -lGL -lvulkan
 
-$(BUILD) $(BUILD)/test $(BUILD)/bench:
+$(BUILD) $(T) $(T)/gl $(T)/glx $(T)/fakegl $(BUILD)/bench:
 	mkdir -p $@
 
-# The test binary must be named "steamwebhelper": the shim only activates in a
-# process with that name and no --type= argument. Needs a running X server
-# (Xwayland) on an NVIDIA GPU.
-$(HARNESS): tests/test-harness.c | $(BUILD)/test
+# The shim only activates in a process named "steamwebhelper" with no --type=
+# argument, so the test programs get that name.
+$(T)/gl/steamwebhelper: tests/gl-tests.c tests/common.h | $(T)/gl
+	$(CC) $(CFLAGS) $< -o $@ -lX11 -lGL -lpthread
+
+$(BENCH): tests/bench.c tests/common.h | $(BUILD)/bench
 	$(CC) $(CFLAGS) $< -o $@ -lX11 -lGL
 
-$(BENCH): tests/bench.c | $(BUILD)/bench
-	$(CC) $(CFLAGS) $< -o $@ -lX11 -lGL
+# Needs a running X server (Xwayland) on an NVIDIA GPU.
+test: all $(T)/gl/steamwebhelper
+	tests/gl.sh
 
-test: all $(HARNESS)
-	cd $(BUILD)/test && NVTFP_STATS=1 NVTFP_NO_CPU=1 NVTFP_HELPER=$(abspath $(HELPER)) \
-		LD_PRELOAD=$(abspath $(SHIM)) ./steamwebhelper
+# Game safety and activation. No GPU or X server needed.
+$(T)/test-games $(T)/test-glx: $(T)/%: tests/%.c | $(T)
+	$(CC) $(CFLAGS) $< -ldl -o $@
 
-# Checks that games are not affected by the shim. No GPU or X server needed.
-PROBE := $(BUILD)/test/libprobe-next.so
-GAMES := $(BUILD)/test/test-games
+$(T)/glx/steamwebhelper: $(T)/test-glx | $(T)/glx
+	cp $< $@
 
-$(PROBE): tests/probe-next.c | $(BUILD)/test
+$(T)/libprobe-next.so $(T)/libfake-glx.so: $(T)/lib%.so: tests/%.c | $(T)
 	$(CC) $(CFLAGS) -shared -fPIC $< -ldl -o $@
 
-$(GAMES): tests/test-games.c | $(BUILD)/test
-	$(CC) $(CFLAGS) $< -o $@
+$(T)/fakegl/libGL.so.1: tests/fake-glx.c | $(T)/fakegl
+	$(CC) $(CFLAGS) -shared -fPIC -Wl,-soname,libGL.so.1 $< -o $@
 
-test-games: $(SHIM) $(PROBE) $(GAMES)
-	LD_PRELOAD="$(abspath $(SHIM)):$(abspath $(PROBE))" $(GAMES)
-	SteamAppId=440 LD_PRELOAD="$(abspath $(SHIM)):$(abspath $(PROBE))" $(GAMES) --check-scrub
+$(T)/libplugin.so: tests/plugin.c $(T)/fakegl/libGL.so.1
+	$(CC) $(CFLAGS) -shared -fPIC $^ -o $@
+
+test-games: $(SHIM) $(addprefix $(T)/,test-games test-glx glx/steamwebhelper libprobe-next.so libfake-glx.so libplugin.so)
+	tests/no-gpu.sh
 
 # 5120x1440 full-pixmap updates, GPU path vs CPU fallback.
 bench: all $(BENCH)
 	@echo "== GPU path"
-	cd $(BUILD)/bench && NVTFP_NO_CPU=1 NVTFP_HELPER=$(abspath $(HELPER)) \
-		LD_PRELOAD=$(abspath $(SHIM)) ./steamwebhelper
+	@NVTFP_NO_CPU=1 LD_PRELOAD=$(abspath $(SHIM)) $(BENCH)
 	@echo "== CPU fallback"
-	cd $(BUILD)/bench && NVTFP_NO_GPU=1 LD_PRELOAD=$(abspath $(SHIM)) ./steamwebhelper
+	@NVTFP_NO_GPU=1 LD_PRELOAD=$(abspath $(SHIM)) $(BENCH)
 
 install: all
-	PREFIX="$(PREFIX)" LIBDIR="$(LIBDIR)" BINDIR="$(BINDIR)" UNITDIR="$(UNITDIR)" ./install.sh --no-build
+	./install.sh --no-build
 
 uninstall:
-	PREFIX="$(PREFIX)" LIBDIR="$(LIBDIR)" BINDIR="$(BINDIR)" UNITDIR="$(UNITDIR)" ./uninstall.sh
+	./uninstall.sh
 
 clean:
 	rm -rf $(BUILD)
