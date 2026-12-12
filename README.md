@@ -58,25 +58,27 @@ Why a separate helper process:
 - Vulkan cannot import Xwayland's compressed modifier (`0x0300000000e08014`); EGL can.
 
 Other details:
-- **XDamage**, on a private X connection, skips the copy when a pixmap has not changed since the last bind.
-- The helper waits (bounded, 50 ms) for Xwayland's pending GPU writes by polling the dma-buf before copying.
+- **XDamage**, on a private X connection, skips the copy when a pixmap has not changed since the last bind. Steam rarely rebinds an unchanged pixmap (well under 1% of binds in Gaming Mode), so this is a safety net more than a speed-up.
+- The helper waits (bounded, 50 ms) for Xwayland's pending GPU writes by polling the dma-buf before copying. If they take longer, the pixmap is copied again on the next bind.
 - If the GPU path cannot be set up for a pixmap, the shim falls back to the original CPU copy, unless `NVTFP_NO_CPU=1`.
-- The helper receives an environment without `LD_PRELOAD`, and exits when Steam's web helper exits.
+- If the helper dies or stops answering, it is restarted and pixmaps are set up again; after 6 failures in a row the GPU path is disabled until Steam restarts.
+- The helper receives an environment without `LD_PRELOAD` and without implicit Vulkan layers (overlays), uses the same GPU as Steam, and exits when Steam's web helper exits.
+- If the driver starts advertising `GLX_EXT_texture_from_pixmap` itself, the library leaves everything to the driver and says so in the log.
 
 ### Numbers
 
 | | CPU shim (`XShmGetImage`) | This project (GPU) |
 |---|---:|---:|
-| One full 5120x1440 update (`make bench`) | 7.34 ms | 0.35 ms |
+| One full 5120x1440 update (`make bench`) | 6.1 to 7.3 ms | 0.35 to 0.45 ms |
 
-In Gaming Mode at 5120x1440: 110 to 180 binds per second, all on the GPU path, with no CPU fallback copies and no failures (`NVTFP_STATS=1`).
+In Gaming Mode at 5120x1440: 110 to 180 binds per second, all on the GPU path, with no CPU fallback copies and no failures (`NVTFP_STATS=1`, measured with the first version).
 
 ## Requirements
 
 - NVIDIA GPU with the proprietary or open kernel modules and the NVIDIA userspace driver (GLX, EGL and Vulkan).
 - Steam installed natively (not Flatpak).
 - For Gaming Mode: a gamescope-session that starts Steam through `steam-launcher.service` (CachyOS and SteamOS-style sessions do).
-- Build tools: `gcc`, `make`, plus headers for Vulkan, EGL/GL, xcb-dri3 and Xlib.
+- Build tools: `gcc`, `make`, plus headers for Vulkan, EGL/GL, xcb-dri3 and Xlib. x86-64 only.
   On Arch/CachyOS: `sudo pacman -S --needed base-devel vulkan-headers vulkan-icd-loader libglvnd mesa libxcb libx11 libxdamage libxfixes libxext`
 
 ### Tested on
@@ -110,10 +112,18 @@ Then log out of Gaming Mode and back in (or reboot).
 
 This installs:
 - `~/.local/lib/steamwebhelper-nv-tfp-vk.so` and `~/.local/lib/nvtfp-helper` (the helper must stay next to the library)
-- `~/.local/bin/steam-launcher-nvtfp`, which starts Steam with the library and the arguments `-steamos3 -steampal -steamdeck -gamepadui -cef-force-gpu -cef-disable-xcomposite-workaround`
+- `~/.local/bin/steam-launcher-nvtfp`, which starts Steam like the stock `steam-launcher`, with the library and the arguments `-steamos3 -steampal -steamdeck -gamepadui -cef-force-gpu -cef-disable-xcomposite-workaround`
 - `~/.config/systemd/user/steam-launcher.service.d/nvtfp.conf`, an override that makes `steam-launcher.service` use that launcher
 
-Set `PREFIX` to install somewhere else, for example `make install PREFIX=~/opt/nvtfp`.
+Set `PREFIX` to install somewhere else, for example `make install PREFIX=~/opt/nvtfp` (no spaces or colons). Pass the same `PREFIX` to `make uninstall`.
+
+### Big Picture on a desktop
+
+The installer only sets up Gaming Mode. For Big Picture in a desktop session, quit Steam and start it by hand (not tested yet, reports are welcome):
+
+```bash
+LD_PRELOAD=~/.local/lib/steamwebhelper-nv-tfp-vk.so steam -cef-force-gpu -cef-disable-xcomposite-workaround
+```
 
 ### Check that it works
 
@@ -121,13 +131,13 @@ Set `PREFIX` to install somewhere else, for example `make install PREFIX=~/opt/n
 journalctl --user -u steam-launcher -f | grep nvtfp
 ```
 
-With the default launcher (`NVTFP_STATS=1`) you should see `GPU helper ready` and, every 5 seconds, a line like `binds/s=150 skip=... gpu=... cpu=0 gpu_fail=0 damage=1`. The Steam log line `GLX_EXT_texture_from_pixmap extension unavailable` should be gone.
+You should see `GPU helper ready`. The Steam log line `GLX_EXT_texture_from_pixmap extension unavailable` should be gone. Failures are always logged. With `NVTFP_STATS=1` there is also a line like `last 5 s: binds=750 (150/s) skip=0 gpu=750 cpu=0 fail=0` every 5 seconds.
 
 ### Test
 
-`make test` builds a small program named `steamwebhelper`, runs it with the library preloaded and checks the copied pixels. It needs a running X server (Xwayland) on an NVIDIA GPU. `make bench` measures full 5120x1440 updates on the GPU path and on the CPU fallback.
+`make test` runs small programs named `steamwebhelper` with the library preloaded and checks the copied pixels, on the GPU path and on the CPU fallback: updates, alpha, restarting a killed helper, signals, threads and several GL contexts. It needs a running X server (Xwayland) on an NVIDIA GPU. `make bench` measures full 5120x1440 updates on both paths.
 
-`make test-games` checks that games are not affected: a hook library preloaded after the shim must still resolve `dlsym(RTLD_NEXT)` correctly, and with `SteamAppId` set the shim must remove itself from `LD_PRELOAD`. It needs no GPU or X server.
+`make test-games` checks that games are not affected (a hook library preloaded after the shim must still resolve `dlsym(RTLD_NEXT)` correctly, and with `SteamAppId` set the shim must remove itself from `LD_PRELOAD`) and that the library activates only where it should. It needs no GPU or X server.
 
 ## Uninstall
 
@@ -146,12 +156,12 @@ Then log out of Gaming Mode and back in. If Steam does not start at all, do this
 
 ## Environment variables
 
-Set them in `~/.local/bin/steam-launcher-nvtfp`.
+Set them in `~/.local/bin/steam-launcher-nvtfp`. Unset, empty and `0` mean off.
 
 | Variable | Effect |
 |---|---|
-| `NVTFP_STATS=1` | Print counters every 5 s on stderr (on by default in the launcher; visible with `journalctl --user -u steam-launcher`). |
-| `NVTFP_NO_CPU=1` | Never use the CPU fallback (on by default in the launcher). If the GPU path fails, that popup stays black. |
+| `NVTFP_STATS=1` | Print counters every 5 s on stderr (visible with `journalctl --user -u steam-launcher`). |
+| `NVTFP_NO_CPU=1` | Never use the CPU fallback. If the GPU path fails, that popup stays black. |
 | `NVTFP_NO_GPU=1` | Disable the GPU path and use only the CPU copy. |
 | `NVTFP_NO_DAMAGE=1` | Disable XDamage tracking: copy on every bind. |
 | `NVTFP_HELPER=/path` | Path of `nvtfp-helper`, if it is not next to the library. |
@@ -162,20 +172,25 @@ Set them in `~/.local/bin/steam-launcher-nvtfp`.
 - **It is an `LD_PRELOAD` hack on a closed-source binary.** Any Steam client update can change how `steamwebhelper` uses GLX and break it. In the worst case Steam fails to start: uninstall as described above.
 - **Games.** Steam passes `LD_PRELOAD` on to the games it starts. The library keeps out of their way in two steps: in any process where Steam has set `SteamAppId` or `SteamGameId` (the game and its launch chain: reaper, Proton, the runtime container) it removes itself from `LD_PRELOAD`, so the game's own processes start without it; and where it is still loaded, its `dlsym` replacement resolves `dlsym(RTLD_NEXT, …)` from the real caller, so hook libraries loaded after it (Steam overlay, MangoHud) do not get their own function back. Earlier versions did neither, which could crash games at start. 32-bit processes print `wrong ELF class: ELFCLASS64` and ignore the library. Anti-cheat software may still object to an unknown preload in the launch chain: if a game misbehaves, uninstall and compare.
 - **Tested on a single setup** (see above).
-- **With `NVTFP_NO_CPU=1`, a popup whose GPU path fails stays black** instead of falling back to the slower CPU copy. Remove that line from the launcher if you prefer the fallback.
+- **If the GPU path fails, popups use the slower CPU copy** and menus may stutter. The log says why.
 - **It is not an official fix.** The real fix belongs to NVIDIA (expose `GLX_EXT_texture_from_pixmap` under Xwayland) or to Valve (import pixmaps through DRI3/dma-buf without depending on that extension). Remove this workaround once either ships.
 
 ## Repository layout
 
 ```
-src/steamwebhelper-nv-tfp-vk.c   the preloaded library (GPU path + CPU fallback)
-src/nvtfp-helper.c               helper process: EGL import, Vulkan allocation, GPU blit
-src/nvtfp-proto.h                wire protocol between the two
-src/original-cpu/                historical reference: the community CPU shim and an XDamage CPU variant
-steam-launcher-nvtfp             launcher used by the systemd override
-systemd/nvtfp.conf               override for steam-launcher.service
-tests/                           functional test, benchmark and game-safety test
-docs/                            drafts of upstream comments
+src/shim-hooks.c        the preloaded library: activation, dlsym/GLX entry points, pixmap table
+src/shim-gpu.c          GPU path: helper process and shared-memory textures
+src/shim-cpu.c          CPU fallback
+src/shim-x11.c          private X connection, X error guard, XDamage
+src/shim-libs.c         run-time lookup of X11 and GL functions
+src/shim.h              declarations shared by the above
+src/nvtfp-helper.c      helper process: EGL import, Vulkan allocation, GPU blit
+src/nvtfp-proto.h       wire protocol between the two
+steam-launcher-nvtfp    launcher used by the systemd override (template)
+systemd/nvtfp.conf      override for steam-launcher.service (template)
+paths.sh                install locations, shared by install.sh and uninstall.sh
+tests/                  functional tests, benchmark and game-safety tests
+docs/                   the comment posted upstream, and images
 ```
 
 ## Credits
@@ -184,7 +199,7 @@ docs/                            drafts of upstream comments
 - **60plus**: the `glXDestroyGLXPixmap` lifecycle fix for that shim, in the same issue.
 - Everyone in steam-for-linux#13372 and gamescope#2171 who tracked the root cause down to the missing GLX extension.
 
-The pass-through hooks, the fake-pixmap table and the CPU fallback in `src/steamwebhelper-nv-tfp-vk.c` come from their code. The XDamage tracking, the GPU path and `nvtfp-helper` are new.
+The pass-through hooks and the fake-pixmap table (`src/shim-hooks.c`) and the CPU fallback (`src/shim-cpu.c`) come from their code. The original CPU shim is in the git history ([`src/original-cpu/`](https://github.com/alessandrorebosio/steam-nvtfp/tree/0b03f94/src/original-cpu)). The XDamage tracking, the GPU path and `nvtfp-helper` are new.
 
 ## License
 
