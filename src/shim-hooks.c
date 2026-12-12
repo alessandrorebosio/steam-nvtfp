@@ -81,7 +81,9 @@ static void init_nv_tfp(void) {
     /* Steam sets SteamAppId/SteamGameId for games and their launch chain
      * (reaper, Proton, the runtime container). Nothing there needs this
      * library: drop it so the game itself starts without it. */
-    if (env_set("SteamAppId") || env_set("SteamGameId"))
+    /* TEST BRANCH: scrub disabled, to see whether Steam itself drops the
+     * preload before reaper. Not for daily use. */
+    if (0 && (env_set("SteamAppId") || env_set("SteamGameId")))
         scrub_ld_preload();
 }
 
