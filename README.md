@@ -83,17 +83,15 @@ In Gaming Mode at 5120x1440: 110 to 180 binds per second, all on the GPU path, w
 
 ### Tested on
 
-Only one setup so far:
-
-| | |
-|---|---|
-| Distribution | CachyOS |
-| Kernel | 7.3.8 |
-| GPU | RTX 4070 Super |
-| Driver | nvidia-open 620.85.02 |
-| gamescope | 3.17.0 |
-| Steam | native install |
-| Display | 5120x1440 with HDR |
+| | Current version | Earlier version, [reported by 60plus](https://github.com/ValveSoftware/steam-for-linux/issues/13372#issuecomment-7636202116) |
+|---|---|---|
+| Distribution | CachyOS | SteamOS |
+| Kernel | 7.3.8 | not reported |
+| GPU | RTX 4070 Super | RTX 5060 |
+| Driver | nvidia-open 620.85.02 | NVIDIA 620.73.04 |
+| gamescope | 3.17.0 | 3.17.1, with patches from their project |
+| Steam | native install | Stable 1794536281 and Beta 1796769581 |
+| Display | 5120x1440 with HDR | not reported |
 
 Reports from other setups are welcome.
 
@@ -171,7 +169,7 @@ Set them in `~/.local/bin/steam-launcher-nvtfp`. Unset, empty and `0` mean off.
 
 - **It is an `LD_PRELOAD` hack on a closed-source binary.** Any Steam client update can change how `steamwebhelper` uses GLX and break it. In the worst case Steam fails to start: uninstall as described above.
 - **Games.** Steam passes `LD_PRELOAD` on to the games it starts. The library keeps out of their way in two steps: in any process where Steam has set `SteamAppId` or `SteamGameId` (the game and its launch chain: reaper, Proton, the runtime container) it removes itself from `LD_PRELOAD`, so the game's own processes start without it; and where it is still loaded, its `dlsym` replacement resolves `dlsym(RTLD_NEXT, …)` from the real caller, so hook libraries loaded after it (Steam overlay, MangoHud) do not get their own function back. Earlier versions did neither, which could crash games at start. 32-bit processes print `wrong ELF class: ELFCLASS64` and ignore the library. Anti-cheat software may still object to an unknown preload in the launch chain: if a game misbehaves, uninstall and compare.
-- **Tested on a single setup** (see above).
+- **Tested on very few setups** (see above).
 - **If the GPU path fails, popups use the slower CPU copy** and menus may stutter. The log says why.
 - **It is not an official fix.** The real fix belongs to NVIDIA (expose `GLX_EXT_texture_from_pixmap` under Xwayland) or to Valve (import pixmaps through DRI3/dma-buf without depending on that extension). Remove this workaround once either ships.
 
