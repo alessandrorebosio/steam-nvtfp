@@ -126,11 +126,11 @@ echo "STEAMCMD=$HOME/.local/bin/steam-launcher-nvtfp" > ~/.config/environment.d/
 
 Then log out of Gaming Mode and back in. This is [reported to work on Bazzite](https://github.com/alessandrorebosio/steam-nvtfp/issues/1); the same report explains how to build without root on a Fedora Atomic image.
 
-- **Delete `50-nvtfp.conf` before you uninstall.** Otherwise the session looks for a launcher that no longer exists, and Gaming Mode does not start.
-- `STEAMCMD` replaces the session's whole client command. The `ogui-steam` session normally starts Steam through OpenGamepadUI, so its overlay may be missing. This version should keep it, but it has not been tested:
+- **Delete `50-nvtfp.conf` and restart the session before you uninstall.** Otherwise the session looks for a launcher that no longer exists, and Gaming Mode does not start.
+- **On handhelds, keep the session's wrapper.** `STEAMCMD` replaces the whole client command (`CLIENTCMD`). On a desktop PC that is plain `steam`, so the line above is right. On non-Valve handhelds, `ogui-steam` starts Steam through `opengamepadui … -- steam …`: `STEAMCMD` must then be that same command, in double quotes, with the launcher's full path in place of `steam` and its arguments. This has not been tested on a handheld. To see the original command:
 
   ```bash
-  echo "STEAMCMD=\"opengamepadui --overlay-mode -- $HOME/.local/bin/steam-launcher-nvtfp\"" > ~/.config/environment.d/50-nvtfp.conf
+  grep -n CLIENTCMD /usr/share/gamescope-session-plus/sessions.d/*
   ```
 
 ### Big Picture on a desktop
@@ -159,7 +159,7 @@ You should see `GPU helper ready`. The Steam log line `GLX_EXT_texture_from_pixm
 
 ## Uninstall
 
-On Bazzite, first delete `~/.config/environment.d/50-nvtfp.conf` (see [above](#bazzite-gamescope-session-plus)). Then, on any system:
+On Bazzite, first delete `~/.config/environment.d/50-nvtfp.conf` and restart the session (see [above](#bazzite-gamescope-session-plus)). Then, on any system:
 
 ```bash
 make uninstall
