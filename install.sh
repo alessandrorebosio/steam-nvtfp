@@ -2,17 +2,19 @@
 # Install steam-nvtfp into the current user's home. Safe to run more than once.
 set -euo pipefail
 
-if [[ $EUID -eq 0 ]]; then
-    echo "Do not run this as root: everything goes into your home directory." >&2
-    exit 1
-fi
-
+# shellcheck source=paths.sh
+source "$(dirname "$0")/paths.sh"
 cd "$(dirname "$0")"
 
-PREFIX="${PREFIX:-$HOME/.local}"
-LIBDIR="${LIBDIR:-$PREFIX/lib}"
-BINDIR="${BINDIR:-$PREFIX/bin}"
-UNITDIR="${UNITDIR:-$HOME/.config/systemd/user/steam-launcher.service.d}"
+# These characters separate entries in LD_PRELOAD and cannot be escaped there.
+if [[ $LIBDIR == *[[:space:]:]* ]]; then
+    echo "The library directory must not contain spaces or colons: $LIBDIR" >&2
+    exit 1
+fi
+if [[ $BINDIR == *[\"\\\$%]* || $BINDIR == *$'\n'* ]]; then
+    echo "The program directory must not contain any of \" \\ \$ %: $BINDIR" >&2
+    exit 1
+fi
 
 if [[ "${1:-}" != "--no-build" ]]; then
     make all
@@ -27,23 +29,25 @@ if ! systemctl --user cat steam-launcher.service >/dev/null 2>&1; then
     echo "but it only takes effect with a gamescope-session that starts Steam through it." >&2
 fi
 
+# Replace files by renaming, so a running Steam keeps the version it has loaded.
+put() { # source destination mode
+    install -Dm"$3" "$1" "$2.tmp"
+    mv -f "$2.tmp" "$2"
+}
+fill_in() { # template placeholder value
+    local text
+    text=$(<"$1")
+    printf '%s\n' "${text//"$2"/"$3"}"
+}
+
 # The helper must sit next to the shim: the shim looks for it in its own directory.
-install -Dm755 build/steamwebhelper-nv-tfp-vk.so "$LIBDIR/steamwebhelper-nv-tfp-vk.so"
-install -Dm755 build/nvtfp-helper "$LIBDIR/nvtfp-helper"
+put build/steamwebhelper-nv-tfp-vk.so "$SHIM" 755
+put build/nvtfp-helper "$HELPER" 755
+put <(fill_in steam-launcher-nvtfp @SHIM@ "$(printf %q "$SHIM")") "$LAUNCHER" 755
+put <(fill_in systemd/nvtfp.conf @LAUNCHER@ "$LAUNCHER") "$UNIT" 644
 
-mkdir -p "$BINDIR"
-sed "s|\$HOME/.local/lib|$LIBDIR|" steam-launcher-nvtfp > "$BINDIR/steam-launcher-nvtfp.tmp"
-chmod 755 "$BINDIR/steam-launcher-nvtfp.tmp"
-mv -f "$BINDIR/steam-launcher-nvtfp.tmp" "$BINDIR/steam-launcher-nvtfp"
-
-mkdir -p "$UNITDIR"
-sed "s|%h/.local/bin|$BINDIR|" systemd/nvtfp.conf > "$UNITDIR/nvtfp.conf"
-
-systemctl --user daemon-reload || true
+systemctl --user daemon-reload || echo "Warning: could not reload systemd; log out and back in." >&2
 
 echo "Installed:"
-echo "  $LIBDIR/steamwebhelper-nv-tfp-vk.so"
-echo "  $LIBDIR/nvtfp-helper"
-echo "  $BINDIR/steam-launcher-nvtfp"
-echo "  $UNITDIR/nvtfp.conf"
+printf '  %s\n' "$SHIM" "$HELPER" "$LAUNCHER" "$UNIT"
 echo "Log out of gaming mode and back in (or reboot) to start Steam with the workaround."

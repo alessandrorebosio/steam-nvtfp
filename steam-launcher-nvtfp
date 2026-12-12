@@ -1,6 +1,15 @@
 #!/bin/bash
 # Steam in gaming mode with GPU-only texture_from_pixmap emulation (NVIDIA).
-export NVTFP_STATS=1
-export NVTFP_NO_CPU=1
-export LD_PRELOAD="$HOME/.local/lib/steamwebhelper-nv-tfp-vk.so${LD_PRELOAD:+:$LD_PRELOAD}"
-exec steam -steamos3 -steampal -steamdeck -gamepadui -cef-force-gpu -cef-disable-xcomposite-workaround
+# Same as the stock /usr/lib/steamos/steam-launcher, plus the preload and the
+# two -cef flags.
+
+# Uncomment to print counters every 5 s (journalctl --user -u steam-launcher):
+#export NVTFP_STATS=1
+
+export LD_PRELOAD=@SHIM@"${LD_PRELOAD:+:$LD_PRELOAD}"
+
+steamargs=(-steamos3 -steampal -steamdeck -gamepadui -cef-force-gpu -cef-disable-xcomposite-workaround "$@")
+if [[ -x $HOME/devkit-game/devkit-steam ]]; then
+    exec "$HOME/devkit-game/devkit-steam" "${steamargs[@]}"
+fi
+exec steam "${steamargs[@]}"

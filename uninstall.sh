@@ -1,16 +1,13 @@
 #!/bin/bash
 # Remove steam-nvtfp from the current user's home. Safe to run more than once.
+# If you installed with PREFIX (or LIBDIR, BINDIR, UNITDIR), pass the same here.
 set -euo pipefail
 
-PREFIX="${PREFIX:-$HOME/.local}"
-LIBDIR="${LIBDIR:-$PREFIX/lib}"
-BINDIR="${BINDIR:-$PREFIX/bin}"
-UNITDIR="${UNITDIR:-$HOME/.config/systemd/user/steam-launcher.service.d}"
+# shellcheck source=paths.sh
+source "$(dirname "$0")/paths.sh"
 
-rm -f "$UNITDIR/nvtfp.conf"
+rm -f "$UNIT" "$LAUNCHER" "$SHIM" "$HELPER"
 rmdir "$UNITDIR" 2>/dev/null || true
-rm -f "$BINDIR/steam-launcher-nvtfp"
-rm -f "$LIBDIR/steamwebhelper-nv-tfp-vk.so" "$LIBDIR/nvtfp-helper"
 
 systemctl --user daemon-reload || true
 
