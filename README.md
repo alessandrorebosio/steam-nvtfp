@@ -77,21 +77,21 @@ In Gaming Mode at 5120x1440: 110 to 180 binds per second, all on the GPU path, w
 
 - NVIDIA GPU with the proprietary or open kernel modules and the NVIDIA userspace driver (GLX, EGL and Vulkan).
 - Steam installed natively (not Flatpak).
-- For Gaming Mode: a gamescope-session that starts Steam through `steam-launcher.service` (CachyOS and SteamOS-style sessions do).
+- For Gaming Mode: a gamescope-session that starts Steam through `steam-launcher.service` (CachyOS and SteamOS-style sessions do), or `gamescope-session-plus` with [one extra step](#bazzite-gamescope-session-plus) (Bazzite).
 - Build tools: `gcc`, `make`, plus headers for Vulkan, EGL/GL, xcb-dri3 and Xlib. x86-64 only.
   On Arch/CachyOS: `sudo pacman -S --needed base-devel vulkan-headers vulkan-icd-loader libglvnd mesa libxcb libx11 libxdamage libxfixes libxext`
 
 ### Tested on
 
-| | Current version | Earlier version, [reported by 60plus](https://github.com/ValveSoftware/steam-for-linux/issues/13372#issuecomment-7636202116) |
-|---|---|---|
-| Distribution | CachyOS | SteamOS |
-| Kernel | 7.3.8 | not reported |
-| GPU | RTX 4070 Super | RTX 5060 |
-| Driver | nvidia-open 620.85.02 | NVIDIA 620.73.04 |
-| gamescope | 3.17.0 | 3.17.1, with patches from their project |
-| Steam | native install | Stable 1794536281 and Beta 1796769581 |
-| Display | 5120x1440 with HDR | not reported |
+| | Current version | Earlier version, [reported by 60plus](https://github.com/ValveSoftware/steam-for-linux/issues/13372#issuecomment-7636202116) | Version not stated, [reported by Aisakachan](https://github.com/alessandrorebosio/steam-nvtfp/issues/1) |
+|---|---|---|---|
+| Distribution | CachyOS | SteamOS | Bazzite (Fedora Atomic) |
+| Kernel | 7.3.8 | not reported | 7.3.6 |
+| GPU | RTX 4070 Super | RTX 5060 | RTX 2080 Ti |
+| Driver | nvidia-open 620.85.02 | NVIDIA 620.73.04 | NVIDIA 620.85.02 |
+| gamescope | 3.17.0 | 3.17.1, with patches from their project | not reported |
+| Steam | native install | Stable 1794536281 and Beta 1796769581 | native install |
+| Display | 5120x1440 with HDR | not reported | not reported |
 
 Reports from other setups are welcome.
 
@@ -115,6 +115,24 @@ This installs:
 
 Set `PREFIX` to install somewhere else, for example `make install PREFIX=~/opt/nvtfp` (no spaces or colons). Pass the same `PREFIX` to `make uninstall`.
 
+### Bazzite (gamescope-session-plus)
+
+Here Gaming Mode is started by `gamescope-session-plus@….service`, not `steam-launcher.service`: `make install` warns about it and the override has no effect. After installing, point the session at the launcher yourself:
+
+```bash
+mkdir -p ~/.config/environment.d
+echo "STEAMCMD=$HOME/.local/bin/steam-launcher-nvtfp" > ~/.config/environment.d/50-nvtfp.conf
+```
+
+Then log out of Gaming Mode and back in. This is [reported to work on Bazzite](https://github.com/alessandrorebosio/steam-nvtfp/issues/1); the same report explains how to build without root on a Fedora Atomic image.
+
+- **Delete `50-nvtfp.conf` before you uninstall.** Otherwise the session looks for a launcher that no longer exists, and Gaming Mode does not start.
+- `STEAMCMD` replaces the session's whole client command. The `ogui-steam` session normally starts Steam through OpenGamepadUI, so its overlay may be missing. This version should keep it, but it has not been tested:
+
+  ```bash
+  echo "STEAMCMD=\"opengamepadui --overlay-mode -- $HOME/.local/bin/steam-launcher-nvtfp\"" > ~/.config/environment.d/50-nvtfp.conf
+  ```
+
 ### Big Picture on a desktop
 
 The installer only sets up Gaming Mode. For Big Picture in a desktop session, quit Steam and start it by hand (not tested yet, reports are welcome):
@@ -129,6 +147,8 @@ LD_PRELOAD=~/.local/lib/steamwebhelper-nv-tfp-vk.so steam -cef-force-gpu -cef-di
 journalctl --user -u steam-launcher -f | grep nvtfp
 ```
 
+On Bazzite, use `-u 'gamescope-session-plus@*'` instead of `-u steam-launcher`.
+
 You should see `GPU helper ready`. The Steam log line `GLX_EXT_texture_from_pixmap extension unavailable` should be gone. Failures are always logged. With `NVTFP_STATS=1` there is also a line like `last 5 s: binds=750 (150/s) skip=0 gpu=750 cpu=0 fail=0` every 5 seconds.
 
 ### Test
@@ -138,6 +158,8 @@ You should see `GPU helper ready`. The Steam log line `GLX_EXT_texture_from_pixm
 `make test-games` checks that games are not affected (a hook library preloaded after the shim must still resolve `dlsym(RTLD_NEXT)` correctly, and with `SteamAppId` set the shim must remove itself from `LD_PRELOAD`) and that the library activates only where it should. It needs no GPU or X server.
 
 ## Uninstall
+
+On Bazzite, first delete `~/.config/environment.d/50-nvtfp.conf` (see [above](#bazzite-gamescope-session-plus)). Then, on any system:
 
 ```bash
 make uninstall
