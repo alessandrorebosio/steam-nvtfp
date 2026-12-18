@@ -1,5 +1,8 @@
 # steam-nvtfp
 
+[![build](https://github.com/alessandrorebosio/steam-nvtfp/actions/workflows/build.yml/badge.svg)](https://github.com/alessandrorebosio/steam-nvtfp/actions/workflows/build.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Workaround for the **black boxes behind Steam popups on NVIDIA** (Steam Gaming Mode / gamescope-session and Big Picture on Xwayland): notification toasts like "Controller connected", the main menu and Quick Access. It emulates `GLX_EXT_texture_from_pixmap` for Steam's web helper, and does all the copying on the GPU.
 
 > **This is an unofficial hack.** It preloads a library into a closed-source binary. A Steam update can break it. Read [Known limits and risks](#known-limits-and-risks) before installing.
@@ -212,6 +215,10 @@ paths.sh                install locations, shared by install.sh and uninstall.sh
 tests/                  functional tests, benchmark and game-safety tests
 docs/                   the comment posted upstream, and images
 ```
+
+## Contributing
+
+[CONTRIBUTING](CONTRIBUTING.md) (setup reports are the most useful), [CHANGELOG](CHANGELOG.md), [SECURITY](SECURITY.md).
 
 ## Credits
 
