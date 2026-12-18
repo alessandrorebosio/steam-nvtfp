@@ -8,7 +8,7 @@ jobs:
     container: archlinux:latest
     steps:
       - run: pacman -Syu --noconfirm --needed base-devel git vulkan-headers vulkan-icd-loader libglvnd mesa libxcb libx11 libxdamage libxfixes libxext shellcheck
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: make CFLAGS="-O2 -Wall -Wextra -Werror"
       - run: make test-games
       - run: shellcheck -x install.sh uninstall.sh steam-launcher-nvtfp tests/*.sh
