@@ -353,8 +353,8 @@ EXPORT __GLXextFuncPtr glXGetProcAddress(const GLubyte *name) {
  * So the stub jumps (not calls) into the real dlsym(): the return address on
  * the stack is still the caller's, and glibc sees the true caller.
  *
- * Only in the main steamwebhelper process, where the GLX entry points must be
- * replaced, does it go through nvtfp_dlsym_main() below. */
+ * Only lookups of GLX functions in the main steamwebhelper process, which must
+ * be replaced, go through nvtfp_dlsym_glx() below. */
 #ifndef __x86_64__
 #error "steam-nvtfp supports x86-64 only (the dlsym() entry point is written in assembly)"
 #endif
@@ -365,13 +365,22 @@ __asm__(
     ".type dlsym, @function\n"
     "dlsym:\n"
     "    cmpl $0, is_main(%rip)\n"
-    "    jne nvtfp_dlsym_main\n"
-    "    movq orig_dlsym(%rip), %rax\n"
+    "    je 2f\n"
+    "    pushq %rdi\n"
+    "    pushq %rsi\n"
+    "    subq $8, %rsp\n"          /* keep the stack 16-byte aligned for the call */
+    "    call nvtfp_wants\n"
+    "    addq $8, %rsp\n"
+    "    popq %rsi\n"
+    "    popq %rdi\n"
+    "    testl %eax, %eax\n"
+    "    jnz nvtfp_dlsym_glx\n"
+    "2:  movq orig_dlsym(%rip), %rax\n"
     "    testq %rax, %rax\n"
     "    jnz 1f\n"
     "    pushq %rdi\n"
     "    pushq %rsi\n"
-    "    subq $8, %rsp\n"          /* keep the stack 16-byte aligned for the call */
+    "    subq $8, %rsp\n"
     "    call init_orig\n"
     "    addq $8, %rsp\n"
     "    popq %rsi\n"
@@ -380,10 +389,15 @@ __asm__(
     "1:  jmp *%rax\n"
     ".size dlsym, .-dlsym\n");
 
-void *nvtfp_dlsym_main(void *handle, const char *symbol) {
+/* A hook library asking for the next definition wants the one after itself. */
+int nvtfp_wants(void *handle, const char *symbol) {
+    return handle != RTLD_NEXT && symbol && strncmp(symbol, "glX", 3) == 0;
+}
+
+void *nvtfp_dlsym_glx(void *handle, const char *symbol) {
     init_orig();
     void *p = orig_dlsym(handle, symbol);
-    if (!symbol || !p) return p;
+    if (!p) return p;
     if (strcmp(symbol, "glXGetProcAddressARB") == 0) {
         if (p != (void *)glXGetProcAddressARB) real.GetProcAddressARB = (__typeof__(real.GetProcAddressARB))p;
         return (void *)glXGetProcAddressARB;
