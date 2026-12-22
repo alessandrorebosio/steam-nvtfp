@@ -15,7 +15,7 @@ t() { # test [VAR=value...]
 }
 
 # GPU path only: nothing may be rescued by the CPU fallback.
-for name in copy alpha skip thread restart signals contexts shared sizes depth8; do t "$name" NVTFP_NO_CPU=1; done
+for name in copy alpha skip thread restart signals contexts shared many sizes depth8; do t "$name" NVTFP_NO_CPU=1; done
 t copy NVTFP_NO_CPU=1 NVTFP_NO_DAMAGE=1
 # CPU fallback only.
 for name in copy alpha skip contexts sizes depth8; do t "$name" NVTFP_NO_GPU=1; done

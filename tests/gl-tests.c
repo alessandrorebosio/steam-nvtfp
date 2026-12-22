@@ -245,6 +245,19 @@ static void test_shared(void) {
     expect("no textures left behind", (unsigned)textures_alive(), (unsigned)before);
 }
 
+/* Many pixmaps alive at the same time. */
+static void test_many(void) {
+    for (int i = 0; i < 300; i++) {
+        GLXPixmap g = create_pm(dpy, NULL, new_pixmap(16, 16, 24, RGB(RED)), NULL);
+        if (!g) { expect("pixmap accepted", 0, 1); return; }
+        GLuint t = new_texture();
+        bind_pm(dpy, g, 0, NULL);
+        expect("pixmap copied", px(0, 0), RED);
+        glDeleteTextures(1, &t);
+        if (failed) return;
+    }
+}
+
 /* More pixmap sizes than cached buffers, and pixel store state that would
  * break an upload. */
 static void test_sizes(void) {
@@ -277,7 +290,7 @@ int main(int argc, char **argv) {
         { "copy", test_copy }, { "alpha", test_alpha }, { "skip", test_skip }, { "thread", test_thread },
         { "restart", test_restart }, { "signals", test_signals }, { "contexts", test_contexts },
         { "sizes", test_sizes }, { "depth8", test_depth8 },
-        { "shared", test_shared },
+        { "shared", test_shared }, { "many", test_many },
     };
     for (size_t i = 0; argc > 1 && i < sizeof(tests) / sizeof(tests[0]); i++) {
         if (strcmp(argv[1], tests[i].name) != 0) continue;

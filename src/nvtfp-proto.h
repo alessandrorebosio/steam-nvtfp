@@ -13,6 +13,7 @@
 /* Device UUID (hex) of the GPU Steam renders on, passed in the environment. */
 #define NVTFP_UUID_ENV "NVTFP_GPU_UUID"
 #define NVTFP_UUID_SIZE 16
+#define NVTFP_MAX_PIXMAPS 1024      /* alive at the same time */
 
 enum { NVTFP_OP_SETUP = 1, NVTFP_OP_COPY = 2, NVTFP_OP_FREE = 3 };
 
