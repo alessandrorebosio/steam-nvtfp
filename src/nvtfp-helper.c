@@ -1,9 +1,7 @@
 /*
  * nvtfp-helper.c - GPU copy helper for steamwebhelper-nv-tfp-vk.so
  *
- * NVIDIA's GLX and EGL cannot both be current inside one process, and Vulkan
- * cannot import Xwayland's compressed pixmaps; only EGL can. So the heavy
- * lifting happens here, in a separate process started by the shim:
+ * Started by the shim; shim-gpu.c explains why this is a separate process.
  *
  *   SETUP: receives a pixmap dma-buf, imports it with EGL, allocates an RGBA8
  *          image with Vulkan, imports it into the EGL context and sends back
@@ -230,7 +228,7 @@ fail:
 
 static int obj_copy(uint32_t id, int32_t *late) {
     static int debug = -1;
-    if (debug < 0) { const char *v = getenv("NVTFP_DEBUG"); debug = v && *v && strcmp(v, "0") != 0; }
+    if (debug < 0) debug = env_set("NVTFP_DEBUG");
     Obj *o = find(id);
     if (!o) return 0;
     struct pollfd pfd = { .fd = o->dmabuf_fd, .events = POLLIN };

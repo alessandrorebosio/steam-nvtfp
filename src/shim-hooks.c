@@ -2,13 +2,8 @@
  * steamwebhelper-nv-tfp-vk.so
  *
  * Emulates GLX_EXT_texture_from_pixmap for the main steamwebhelper process on
- * NVIDIA + Xwayland without copying pixels through the CPU:
- *
- *   X pixmap --DRI3 BuffersFromPixmap--> dma-buf --> nvtfp-helper process:
- *            EGL import (NVIDIA compressed modifier) + glBlitFramebuffer on the
- *            GPU into an RGBA8 image whose memory is shared back as an opaque fd
- *   Steam's GLX context: GL_EXT_memory_object_fd import of that memory, then
- *            glCopyImageSubData (GPU->GPU) into the texture Steam bound.
+ * NVIDIA + Xwayland without copying pixels through the CPU. shim-gpu.c
+ * explains how.
  *
  * If the GPU path does not work for a pixmap, it falls back to the original
  * CPU copy (XShmGetImage) unless NVTFP_NO_CPU=1. See README.md for the

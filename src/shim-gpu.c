@@ -9,7 +9,6 @@
  *
  * Called with g_io held. */
 #include "shim.h"
-#include "nvtfp-proto.h"
 #include <dlfcn.h>
 #include <poll.h>
 #include <signal.h>

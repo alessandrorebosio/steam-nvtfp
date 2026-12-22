@@ -1,8 +1,9 @@
-/* Wire protocol between steamwebhelper-nv-tfp-vk.so and nvtfp-helper:
+/* Shared by steamwebhelper-nv-tfp-vk.so and nvtfp-helper. Wire protocol:
  * fixed-size messages over SOCK_SEQPACKET, with at most one fd (SCM_RIGHTS). */
 #pragma once
 #include <errno.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -26,6 +27,12 @@ typedef struct {
     int32_t late;           /* COPY: pending writes did not finish in time, copy again */
     uint64_t size;          /* SETUP: size of the returned memory fd; hello: protocol version */
 } NvtfpRep;                 /* SETUP reply carries the shared memory fd */
+
+/* Options from the environment: unset, "" and "0" mean off. */
+static inline int env_set(const char *name) {
+    const char *v = getenv(name);
+    return v && *v && strcmp(v, "0") != 0;
+}
 
 /* Send one message, optionally with an fd. Does not close the fd. */
 static inline int nvtfp_send(int sock, const void *msg, size_t len, int fd) {
