@@ -16,6 +16,7 @@ runs() { # name command...
 # Games: hook libraries loaded after the shim, and LD_PRELOAD clean-up.
 runs "dlsym(RTLD_NEXT) in a later hook library" env LD_PRELOAD="$shim:$PWD/libprobe-next.so" ./test-games
 runs "shim leaves LD_PRELOAD of a game" env SteamAppId=440 LD_PRELOAD="$shim:$PWD/libprobe-next.so" ./test-games --check-scrub
+runs "the same in the main steamwebhelper process" env LD_PRELOAD="$shim:$PWD/libprobe-next.so" games/steamwebhelper
 check "glXGetProcAddressARB() from an RTLD_LOCAL library" found \
     "$(LD_LIBRARY_PATH=$PWD/fakegl LD_PRELOAD=$shim ./test-glx plugin "$PWD/libplugin.so")"
 

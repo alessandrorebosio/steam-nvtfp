@@ -23,7 +23,7 @@ $(SHIM): $(wildcard src/shim-*.c) src/shim.h src/nvtfp-proto.h | $(BUILD)
 $(HELPER): src/nvtfp-helper.c src/nvtfp-proto.h | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) $(LDFLAGS) $< -o $@ -lEGL -lGL -lvulkan
 
-$(BUILD) $(T) $(T)/gl $(T)/glx $(T)/fakegl $(BUILD)/bench:
+$(BUILD) $(T) $(T)/gl $(T)/glx $(T)/games $(T)/fakegl $(BUILD)/bench:
 	mkdir -p $@
 
 # The shim only activates in a process named "steamwebhelper" with no --type=
@@ -45,6 +45,9 @@ $(T)/test-games $(T)/test-glx: $(T)/%: tests/%.c | $(T)
 $(T)/glx/steamwebhelper: $(T)/test-glx | $(T)/glx
 	cp $< $@
 
+$(T)/games/steamwebhelper: $(T)/test-games | $(T)/games
+	cp $< $@
+
 $(T)/libprobe-next.so $(T)/libfake-glx.so: $(T)/lib%.so: tests/%.c | $(T)
 	$(CC) $(CFLAGS) -shared -fPIC $< -ldl -o $@
 
@@ -54,7 +57,7 @@ $(T)/fakegl/libGL.so.1: tests/fake-glx.c | $(T)/fakegl
 $(T)/libplugin.so: tests/plugin.c $(T)/fakegl/libGL.so.1
 	$(CC) $(CFLAGS) -shared -fPIC $^ -o $@
 
-test-games: $(SHIM) $(addprefix $(T)/,test-games test-glx glx/steamwebhelper libprobe-next.so libfake-glx.so libplugin.so)
+test-games: $(SHIM) $(addprefix $(T)/,test-games test-glx games/steamwebhelper glx/steamwebhelper libprobe-next.so libfake-glx.so libplugin.so)
 	tests/no-gpu.sh
 
 # 5120x1440 full-pixmap updates, GPU path vs CPU fallback.
