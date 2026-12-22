@@ -10,7 +10,7 @@ SHIM   := $(BUILD)/steamwebhelper-nv-tfp-vk.so
 HELPER := $(BUILD)/nvtfp-helper
 BENCH  := $(BUILD)/bench/steamwebhelper
 
-.PHONY: all install uninstall test test-games bench clean
+.PHONY: all install uninstall test test-games build-tests bench clean
 
 all: $(SHIM) $(HELPER)
 
@@ -34,7 +34,10 @@ $(BENCH): tests/bench.c tests/common.h | $(BUILD)/bench
 	$(CC) $(CFLAGS) $< -o $@ -lX11 -lGL
 
 # Needs a running X server (Xwayland) on an NVIDIA GPU.
-test: all $(T)/gl/steamwebhelper
+$(T)/flaky-helper: tests/flaky-helper.c src/nvtfp-proto.h | $(T)
+	$(CC) $(CFLAGS) $< -o $@
+
+test: all $(T)/gl/steamwebhelper $(T)/flaky-helper
 	tests/gl.sh
 
 # Game safety and activation. No GPU or X server needed.
@@ -56,7 +59,13 @@ $(T)/fakegl/libGL.so.1: tests/fake-glx.c | $(T)/fakegl
 $(T)/libplugin.so: tests/plugin.c $(T)/fakegl/libGL.so.1
 	$(CC) $(CFLAGS) -shared -fPIC $^ -o $@
 
-test-games: $(SHIM) $(addprefix $(T)/,test-games test-glx games/steamwebhelper glx/steamwebhelper libprobe-next.so libfake-glx.so libplugin.so)
+GAME_TESTS := $(addprefix $(T)/,test-games test-glx games/steamwebhelper glx/steamwebhelper \
+    libprobe-next.so libfake-glx.so libplugin.so)
+
+# Everything the tests need, without running them: CI has no NVIDIA GPU.
+build-tests: all $(GAME_TESTS) $(T)/gl/steamwebhelper $(T)/flaky-helper $(BENCH)
+
+test-games: $(SHIM) $(GAME_TESTS)
 	tests/no-gpu.sh
 
 # 5120x1440 full-pixmap updates, GPU path vs CPU fallback.

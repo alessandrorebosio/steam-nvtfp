@@ -67,8 +67,10 @@ fail:
     return NULL;
 }
 
+int cpu_usable(void) { return !opt.no_cpu && have.x11 && have.shm && have.gl_core; }
+
 enum CopyResult cpu_copy(FakePixmap *s, int size_ok) {
-    if (!have.shm || !have.gl_core || (s->d != 24 && s->d != 30 && s->d != 32)) return COPY_UNAVAILABLE;
+    if (!cpu_usable() || !depth_ok(s->d)) return COPY_UNAVAILABLE;
     ShmBuf *c = shm_get(s->pd, s->w, s->h, s->d);
     if (!c) return COPY_FAILED;
     guard_begin();

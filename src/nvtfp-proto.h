@@ -8,7 +8,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#define NVTFP_PROTO_VERSION 2
+#define NVTFP_PROTO_VERSION 3
 #define NVTFP_SOCK_FD 3
 /* Device UUID (hex) of the GPU Steam renders on, passed in the environment. */
 #define NVTFP_UUID_ENV "NVTFP_GPU_UUID"
@@ -16,6 +16,8 @@
 #define NVTFP_MAX_PIXMAPS 1024      /* alive at the same time */
 
 enum { NVTFP_OP_SETUP = 1, NVTFP_OP_COPY = 2, NVTFP_OP_FREE = 3 };
+/* RETRY: out of memory or similar, the same request may work later. */
+enum { NVTFP_FAILED = 0, NVTFP_OK = 1, NVTFP_RETRY = 2 };
 
 typedef struct {
     uint32_t op, id;
@@ -24,7 +26,7 @@ typedef struct {
 } NvtfpReq;                 /* SETUP carries the pixmap dma-buf fd */
 
 typedef struct {
-    int32_t ok;
+    int32_t status;         /* NVTFP_OK... */
     int32_t late;           /* COPY: pending writes did not finish in time, copy again */
     uint64_t size;          /* SETUP: size of the returned memory fd; hello: protocol version */
 } NvtfpRep;                 /* SETUP reply carries the shared memory fd */
