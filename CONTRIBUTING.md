@@ -15,13 +15,14 @@ On Bazzite use `-u 'gamescope-session-plus@*'`. `NVTFP_STATS=1` adds counters ev
 ## Code changes
 
 ```bash
-make CFLAGS="-O2 -Wall -Wextra -Werror"   # what CI builds
+make CFLAGS="-O2 -Wall -Wextra -Werror" all build-tests   # what CI builds
 make test-games                           # needs no GPU or X server; CI runs it
+make test-install                         # the installer in a temporary home; CI runs it
 make test                                 # needs a running Xwayland on an NVIDIA GPU
 shellcheck -x install.sh uninstall.sh steam-launcher-nvtfp tests/*.sh
 ```
 
-1. `make test-games` and ShellCheck must pass; CI runs both, plus the build with `-Werror`. Run `make test` too if you touched the GPU path, the CPU fallback or the helper (CI cannot: it has no NVIDIA GPU).
+1. `make test-games`, `make test-install` and ShellCheck must pass; CI runs them, plus the build with `-Werror`. Run `make test` too if you touched the GPU path, the CPU fallback or the helper (CI cannot: it has no NVIDIA GPU).
 2. The shim must stay out of game processes. Anything that changes activation or `LD_PRELOAD` handling needs a case in `tests/no-gpu.sh`.
 3. Do not link the shim against X11 or GL: it finds them at run time (see `src/shim.h`).
 4. Update the README when behaviour, environment variables or the layout change.
