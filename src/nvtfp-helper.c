@@ -33,7 +33,12 @@
 
 static uint8_t gpu_uuid[NVTFP_UUID_SIZE];   /* the GPU used by both EGL and Vulkan */
 
-static void logm(const char *m) { fprintf(stderr, "[nvtfp-helper] %s\n", m); }
+static void logmsg(const char *m) { fprintf(stderr, "[nvtfp-helper] %s\n", m); }
+
+/* Bounded: after a context loss glGetError() may never return GL_NO_ERROR. */
+static void gl_clear_errors(void) {
+    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) { }
+}
 
 /* ---------- Vulkan allocator (after egl_init, which picks the GPU) ---------- */
 static VkInstance vi; static VkPhysicalDevice vpd; static VkDevice vd;
@@ -52,7 +57,7 @@ static int vk_init(void) {
         vkGetPhysicalDeviceProperties2(pds[i], &pr);
         if (memcmp(id.deviceUUID, gpu_uuid, NVTFP_UUID_SIZE) == 0) vpd = pds[i];
     }
-    if (!vpd) { logm("no Vulkan device matches the EGL one"); return 0; }
+    if (!vpd) { logmsg("no Vulkan device matches the EGL one"); return 0; }
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qci = { .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
         .queueFamilyIndex = 0, .queueCount = 1, .pQueuePriorities = &prio };
@@ -79,7 +84,7 @@ static PFNGLFRAMEBUFFERTEXTURE2DPROC p_glFramebufferTexture2D;
 static PFNGLCHECKFRAMEBUFFERSTATUSPROC p_glCheckFramebufferStatus;
 static PFNGLBLITFRAMEBUFFERPROC p_glBlitFramebuffer;
 
-#define LGL(n) do { p_##n = (void*)eglGetProcAddress(#n); if (!p_##n) { logm("missing " #n); return 0; } } while (0)
+#define LGL(n) do { p_##n = (void*)eglGetProcAddress(#n); if (!p_##n) { logmsg("missing " #n); return 0; } } while (0)
 /* Does the current context run on the GPU Steam uses? Stores its UUID. */
 static int right_gpu(void) {
     PFNGLGETUNSIGNEDBYTEI_VEXTPROC get = (void *)eglGetProcAddress("glGetUnsignedBytei_vEXT");
@@ -146,12 +151,13 @@ static void obj_free(Obj *o) {
     o->dmabuf_fd = -1;
 }
 
-/* returns fd for the client (>=0) or -1 */
-static int obj_setup(const NvtfpReq *q, int dmabuf_fd, uint64_t *size_out) {
+/* Returns the fd for the client, or -1 with r->status saying whether to retry. */
+static int obj_setup(const NvtfpReq *q, int dmabuf_fd, NvtfpRep *r) {
+    r->status = NVTFP_RETRY;        /* until something fails for good */
     Obj *o = find(q->id);
     if (o) obj_free(o);
     for (int i = 0; i < MAX_OBJ && !o; i++) if (!objs[i].used) o = &objs[i];
-    if (!o) { close(dmabuf_fd); return -1; }
+    if (!o) { logmsg("too many pixmaps"); close(dmabuf_fd); return -1; }
     memset(o, 0, sizeof(*o));
     o->used = 1; o->id = q->id; o->w = q->w; o->h = q->h; o->dmabuf_fd = dmabuf_fd;
 
@@ -165,7 +171,11 @@ static int obj_setup(const NvtfpReq *q, int dmabuf_fd, uint64_t *size_out) {
         EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, (EGLAttrib)(q->modifier >> 32),
         EGL_NONE };
     o->img = eglCreateImage(ed, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, at);
-    if (!o->img) { logm("dma-buf import failed"); goto fail; }
+    if (!o->img) {
+        if (eglGetError() != EGL_BAD_ALLOC) r->status = NVTFP_FAILED;
+        logmsg("dma-buf import failed");
+        goto fail;
+    }
 
     VkExternalMemoryImageCreateInfo ext = { .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
         .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT };
@@ -175,28 +185,35 @@ static int obj_setup(const NvtfpReq *q, int dmabuf_fd, uint64_t *size_out) {
         .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                  VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
-    if (vkCreateImage(vd, &ic, NULL, &o->vimg) != VK_SUCCESS) goto fail;
+    if (vkCreateImage(vd, &ic, NULL, &o->vimg) != VK_SUCCESS) { logmsg("vkCreateImage failed"); goto fail; }
     VkMemoryRequirements req; vkGetImageMemoryRequirements(vd, o->vimg, &req);
     VkPhysicalDeviceMemoryProperties mp; vkGetPhysicalDeviceMemoryProperties(vpd, &mp);
     int mt = -1;
     for (uint32_t i = 0; i < mp.memoryTypeCount && mt < 0; i++)
         if ((req.memoryTypeBits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
             mt = (int)i;
-    if (mt < 0) goto fail;
+    if (mt < 0) { r->status = NVTFP_FAILED; logmsg("no usable memory type"); goto fail; }
     VkMemoryDedicatedAllocateInfo ded = { .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .image = o->vimg };
     VkExportMemoryAllocateInfo ex = { .sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, .pNext = &ded,
         .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT };
     VkMemoryAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &ex,
         .allocationSize = req.size, .memoryTypeIndex = (uint32_t)mt };
-    if (vkAllocateMemory(vd, &ai, NULL, &o->vmem) != VK_SUCCESS) goto fail;
-    if (vkBindImageMemory(vd, o->vimg, o->vmem, 0) != VK_SUCCESS) goto fail;
+    if (vkAllocateMemory(vd, &ai, NULL, &o->vmem) != VK_SUCCESS ||
+        vkBindImageMemory(vd, o->vimg, o->vmem, 0) != VK_SUCCESS) {
+        logmsg("cannot allocate GPU memory");
+        goto fail;
+    }
     VkMemoryGetFdInfoKHR gfi = { .sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, .memory = o->vmem,
         .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT };
     int fd_own = -1, fd_client = -1;
-    if (p_vkGetMemoryFdKHR(vd, &gfi, &fd_own) != VK_SUCCESS) goto fail;
-    if (p_vkGetMemoryFdKHR(vd, &gfi, &fd_client) != VK_SUCCESS) { close(fd_own); goto fail; }
+    if (p_vkGetMemoryFdKHR(vd, &gfi, &fd_own) != VK_SUCCESS) { logmsg("cannot export GPU memory"); goto fail; }
+    if (p_vkGetMemoryFdKHR(vd, &gfi, &fd_client) != VK_SUCCESS) {
+        logmsg("cannot export GPU memory");
+        close(fd_own);
+        goto fail;
+    }
 
-    while (glGetError() != GL_NO_ERROR) { }
+    gl_clear_errors();
     glGenTextures(1, &o->src_tex);
     glBindTexture(GL_TEXTURE_2D, o->src_tex);
     p_glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, o->img);
@@ -204,7 +221,14 @@ static int obj_setup(const NvtfpReq *q, int dmabuf_fd, uint64_t *size_out) {
     GLint dedicated = GL_TRUE;
     p_glMemoryObjectParameterivEXT(o->mem, GL_DEDICATED_MEMORY_OBJECT_EXT, &dedicated);
     p_glImportMemoryFdEXT(o->mem, req.size, GL_HANDLE_TYPE_OPAQUE_FD_EXT, fd_own);
-    if (glGetError() != GL_NO_ERROR) { logm("memory import failed"); close(fd_own); close(fd_client); goto fail; }
+    GLenum err = glGetError();
+    if (err != GL_NO_ERROR) {
+        if (err != GL_OUT_OF_MEMORY) r->status = NVTFP_FAILED;
+        logmsg("memory import failed");
+        close(fd_own);
+        close(fd_client);
+        goto fail;
+    }
     glGenTextures(1, &o->dst_tex);
     glBindTexture(GL_TEXTURE_2D, o->dst_tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_TILING_EXT, GL_OPTIMAL_TILING_EXT);
@@ -218,8 +242,15 @@ static int obj_setup(const NvtfpReq *q, int dmabuf_fd, uint64_t *size_out) {
     int ok = p_glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE &&
              p_glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     p_glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    if (!ok || glGetError() != GL_NO_ERROR) { logm("GL setup failed"); close(fd_client); goto fail; }
-    *size_out = req.size;
+    err = glGetError();
+    if (!ok || err != GL_NO_ERROR) {
+        if (err != GL_OUT_OF_MEMORY) r->status = NVTFP_FAILED;
+        logmsg("GL setup failed");
+        close(fd_client);
+        goto fail;
+    }
+    r->status = NVTFP_OK;
+    r->size = req.size;
     return fd_client;
 fail:
     obj_free(o);
@@ -230,9 +261,10 @@ static int obj_copy(uint32_t id, int32_t *late) {
     static int debug = -1;
     if (debug < 0) debug = env_set("NVTFP_DEBUG");
     Obj *o = find(id);
-    if (!o) return 0;
+    if (!o) return NVTFP_FAILED;
     struct pollfd pfd = { .fd = o->dmabuf_fd, .events = POLLIN };
     *late = poll(&pfd, 1, 50) == 0;   /* wait (bounded) for Xwayland's pending GPU writes */
+    gl_clear_errors();
     p_glBindFramebuffer(GL_READ_FRAMEBUFFER, o->fbo[0]);
     p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, o->fbo[1]);
     p_glBlitFramebuffer(0, 0, o->w, o->h, 0, 0, o->w, o->h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
@@ -247,7 +279,7 @@ static int obj_copy(uint32_t id, int32_t *late) {
     }
     p_glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glFinish();
-    return glGetError() == GL_NO_ERROR;
+    return glGetError() == GL_NO_ERROR ? NVTFP_OK : NVTFP_FAILED;
 }
 
 /* ---------- main loop ---------- */
@@ -260,25 +292,24 @@ int main(void) {
     /* Drop whatever else the web helper left open across exec. */
     syscall(SYS_close_range, NVTFP_SOCK_FD + 1, ~0U, 0);
     for (int i = 0; i < MAX_OBJ; i++) objs[i].dmabuf_fd = -1;
-    NvtfpRep hello = { .ok = egl_init() && vk_init(), .size = NVTFP_PROTO_VERSION };
-    if (!hello.ok) logm("init failed (EGL or Vulkan)");
+    NvtfpRep hello = { .status = egl_init() && vk_init() ? NVTFP_OK : NVTFP_FAILED, .size = NVTFP_PROTO_VERSION };
+    if (hello.status != NVTFP_OK) logmsg("init failed (EGL or Vulkan)");
     reply(&hello, -1);
-    if (!hello.ok) return 1;
+    if (hello.status != NVTFP_OK) return 1;
     NvtfpReq q;
     int fd;
     while (nvtfp_recv(NVTFP_SOCK_FD, &q, sizeof(q), &fd)) {
         NvtfpRep r = { 0 };
         int out = -1;
         if (q.op == NVTFP_OP_SETUP && fd >= 0) {
-            out = obj_setup(&q, fd, &r.size);   /* takes the fd */
+            out = obj_setup(&q, fd, &r);        /* takes the fd */
             fd = -1;
-            r.ok = out >= 0;
         } else if (q.op == NVTFP_OP_COPY) {
-            r.ok = obj_copy(q.id, &r.late);
+            r.status = obj_copy(q.id, &r.late);
         } else if (q.op == NVTFP_OP_FREE) {
             Obj *o = find(q.id);
             if (o) obj_free(o);
-            r.ok = 1;
+            r.status = NVTFP_OK;
         }
         if (fd >= 0) close(fd);
         reply(&r, out);

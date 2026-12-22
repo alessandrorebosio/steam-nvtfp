@@ -24,6 +24,7 @@ check "glXGetProcAddressARB() from an RTLD_LOCAL library" found \
 glx() { LD_PRELOAD="$shim:$PWD/libfake-glx.so" "$@" 2>/dev/null; }
 long=$(head -c 5000 /dev/zero | tr '\0' a)
 check "active in the main process"             yes "$(glx glx/steamwebhelper advertised)"
+check "not advertised without a copy path"     no  "$(NVTFP_NO_CPU=1 NVTFP_NO_GPU=1 glx glx/steamwebhelper advertised)"
 check "inactive in other programs"             no  "$(glx ./test-glx advertised)"
 check "inactive with --type="                  no  "$(glx glx/steamwebhelper advertised --type=renderer)"
 check "inactive with --type= after 5000 bytes" no  "$(glx glx/steamwebhelper advertised "--x=$long" --type=renderer)"

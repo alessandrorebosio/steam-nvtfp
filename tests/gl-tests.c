@@ -258,6 +258,38 @@ static void test_many(void) {
     }
 }
 
+/* An immutable texture of another format: glCopyImageSubData refuses it. */
+static void test_blit(void) {
+    GLXPixmap g = create_pm(dpy, NULL, new_pixmap(64, 64, 24, RGB(RED)), NULL);
+    new_texture();
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGB8, 64, 64);
+    bind_pm(dpy, g, 0, NULL);
+    expect("copied by a blit", px(0, 0), RED);
+}
+
+static void test_depth30(void) {
+    int n = 0, found = 0;
+    int *depths = XListDepths(dpy, vi->screen, &n);
+    for (int i = 0; i < n; i++) found |= depths[i] == 30;
+    if (depths) XFree(depths);
+    if (!found) { puts("skipped: this X server has no 30-bit pixmaps"); return; }
+    GLXPixmap g = create_pm(dpy, NULL, new_pixmap(64, 64, 30, 0x3FF00000), NULL);
+    new_texture();
+    bind_pm(dpy, g, 0, NULL);
+    expect("30-bit pixmap", px(0, 0), RED);
+}
+
+/* tests/flaky-helper.c refuses the first setup: it must be tried again. */
+static void test_retry(void) {
+    GLXPixmap g = create_pm(dpy, NULL, new_pixmap(64, 64, 24, RGB(RED)), NULL);
+    new_texture();
+    bind_pm(dpy, g, 0, NULL);
+    expect("refused at first", px(0, 0), 1);
+    usleep(1200000);
+    bind_pm(dpy, g, 0, NULL);
+    expect("copied later", px(0, 0), RED);
+}
+
 /* More pixmap sizes than cached buffers, and pixel store state that would
  * break an upload. */
 static void test_sizes(void) {
@@ -290,7 +322,8 @@ int main(int argc, char **argv) {
         { "copy", test_copy }, { "alpha", test_alpha }, { "skip", test_skip }, { "thread", test_thread },
         { "restart", test_restart }, { "signals", test_signals }, { "contexts", test_contexts },
         { "sizes", test_sizes }, { "depth8", test_depth8 },
-        { "shared", test_shared }, { "many", test_many },
+        { "shared", test_shared }, { "many", test_many }, { "blit", test_blit },
+        { "depth30", test_depth30 }, { "retry", test_retry },
     };
     for (size_t i = 0; argc > 1 && i < sizeof(tests) / sizeof(tests[0]); i++) {
         if (strcmp(argv[1], tests[i].name) != 0) continue;

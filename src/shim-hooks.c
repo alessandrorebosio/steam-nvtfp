@@ -158,6 +158,12 @@ static void stats_tick(void) {
 EXPORT const char *glXQueryExtensionsString(Display *dpy, int screen) {
     const char *orig = REAL(QueryExtensionsString) ? real.QueryExtensionsString(dpy, screen) : NULL;
     if (!is_main || !orig || native_tfp(dpy, screen)) return orig;
+    init_libs();
+    if (!gpu_usable() && !cpu_usable()) {
+        static int logged;
+        if (!logged++) logmsg("neither the GPU nor the CPU copy can work here: extension not advertised");
+        return orig;                /* Steam falls back to its own compositor */
+    }
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     static char *patched;           /* kept forever: the caller may hold on to it */
     pthread_mutex_lock(&lock);
@@ -305,11 +311,17 @@ static void bind_fake(FakePixmap *s) {
 
     enum CopyResult r = gpu_copy(s, ctx, tex, size_ok);
     if (r == COPY_OK || r == COPY_LATE) st.gpu++;
-    if (r == COPY_FAILED) st.fail++;
-    if ((r == COPY_FAILED || r == COPY_UNAVAILABLE) && !opt.no_cpu) {
-        r = cpu_copy(s, size_ok);
+    else {
+        int gpu_failed = r == COPY_FAILED;
+        if (!opt.no_cpu) r = cpu_copy(s, size_ok);
         if (r == COPY_OK) st.cpu++;
         else st.fail++;
+        /* once per pixmap: binds come many times per second */
+        if ((gpu_failed || r != COPY_OK) && !s->logged) {
+            s->logged = 1;
+            logmsg("pixmap 0x%lx (%ux%u, depth %u): %s", s->pm, s->w, s->h, s->d,
+                   r == COPY_OK ? "GPU copy failed, using the CPU" : "copy failed");
+        }
     }
     int done = r == COPY_OK;
     s->last_tex = done ? tex : 0;

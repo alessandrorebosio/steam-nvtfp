@@ -25,7 +25,8 @@ extern char **environ;
 #define HELPER_MAX_FAILURES 6       /* in a row */
 #define HELPER_HEALTHY 60.0         /* s; running this long clears earlier failures */
 
-static int h_sock = -1;             /* >= 0: running */
+static int h_sock = -1;             /* >= 0: started */
+static int h_ready;                 /* it said hello */
 static pid_t h_pid = -1;
 static pid_t h_zombie = -1;         /* killed, not reaped yet */
 static unsigned h_gen;              /* instance number, 0 = never started */
@@ -44,6 +45,7 @@ static void helper_failed(const char *why) {
     h_retry_at = h_failures > 1 ? now + (double)(1 << (h_failures - 2)) : now;
     if (h_sock >= 0) close(h_sock);
     h_sock = -1;
+    h_ready = 0;
     if (h_pid > 0) {
         helper_reap();
         kill(h_pid, SIGKILL);       /* it holds no state worth saving */
@@ -136,24 +138,39 @@ static int helper_spawn(void) {
     close(sv[1]);
     if (rc != 0) { close(sv[0]); h_pid = -1; logmsg("cannot run %s", path); return 0; }
     h_sock = sv[0];
+    h_gen++;
     h_started = now_s();
     return 1;
 }
 
-/* Make sure the helper runs. */
-static int helper_start(void) {
-    if (h_sock >= 0) return 1;
-    helper_reap();
-    if (h_failures >= HELPER_MAX_FAILURES || now_s() < h_retry_at) return 0;
-    if (!helper_spawn()) { helper_failed("cannot start"); return 0; }
+/* Make sure the helper runs. COPY_UNAVAILABLE: it is still starting. While
+ * the CPU copy can step in, Steam's thread does not wait for it. */
+static enum CopyResult helper_start(void) {
+    if (h_ready) return COPY_OK;
+    if (h_sock < 0) {
+        helper_reap();
+        if (h_failures >= HELPER_MAX_FAILURES || now_s() < h_retry_at) return COPY_FAILED;
+        if (!helper_spawn()) { helper_failed("cannot start"); return COPY_FAILED; }
+    }
+    double left = h_started + HELPER_HELLO_TIMEOUT - now_s();
+    if (cpu_usable() && left > 0) {
+        struct pollfd pfd = { .fd = h_sock, .events = POLLIN };
+        if (poll(&pfd, 1, 0) <= 0) return COPY_UNAVAILABLE;
+    }
     NvtfpRep hello;
-    int fd;
-    if (!helper_recv(&hello, &fd, HELPER_HELLO_TIMEOUT) || !hello.ok) { helper_failed("did not start"); return 0; }
+    int fd = -1;
+    if (!helper_recv(&hello, &fd, left) || hello.status != NVTFP_OK) {
+        helper_failed("did not start");
+        return COPY_FAILED;
+    }
     if (fd >= 0) close(fd);
-    if (hello.size != NVTFP_PROTO_VERSION) { helper_failed("wrong version, reinstall"); return 0; }
-    h_gen++;
+    if (hello.size != NVTFP_PROTO_VERSION) {
+        helper_failed("wrong version, restart Steam or reinstall");
+        return COPY_FAILED;
+    }
+    h_ready = 1;
     logmsg("GPU helper ready");
-    return 1;
+    return COPY_OK;
 }
 
 /* Send a request (taking ownership of fd_send, if any) and wait for the reply. */
@@ -259,22 +276,34 @@ void gpu_free(FakePixmap *s) {
 
 /* ---------------- setup and copy ---------------- */
 
-/* COPY_OK: ready. COPY_FAILED: helper trouble, may work later.
- * COPY_UNAVAILABLE: this pixmap cannot use the GPU path. */
+/* This pixmap cannot use the GPU path. */
+static enum CopyResult unsupported(FakePixmap *s) {
+    s->gpu_state = GPU_UNSUPPORTED;
+    return COPY_FAILED;
+}
+
+/* Out of memory or similar: try again after 1, 2, 4... 32 s. */
+static enum CopyResult retry_later(FakePixmap *s) {
+    s->retry_at = now_s() + (double)(1 << s->retries);
+    if (s->retries < 5) s->retries++;
+    return COPY_FAILED;
+}
+
+/* COPY_OK: ready. COPY_UNAVAILABLE: the helper is still starting. */
 static enum CopyResult gpu_setup(FakePixmap *s, GLXContext ctx) {
-    if (!helper_start()) return COPY_FAILED;
+    enum CopyResult started = helper_start();
+    if (started != COPY_OK) return started;
 
     xcb_connection_t *xc = p_XGetXCBConnection(s->pd->dpy);
     xcb_dri3_buffers_from_pixmap_reply_t *rp =
         p_xcb_dri3_buffers_from_pixmap_reply(xc, p_xcb_dri3_buffers_from_pixmap(xc, (xcb_pixmap_t)s->pm), NULL);
-    if (!rp) { logmsg("DRI3: BuffersFromPixmap failed"); return COPY_UNAVAILABLE; }
+    if (!rp) { logmsg("DRI3: BuffersFromPixmap failed"); return unsupported(s); }
     int *fds = p_xcb_dri3_buffers_from_pixmap_reply_fds(xc, rp);
-    if (rp->nfd != 1 || rp->bpp != 32 || rp->width != s->w || rp->height != s->h ||
-        (s->d != 24 && s->d != 30 && s->d != 32)) {
+    if (rp->nfd != 1 || rp->bpp != 32 || rp->width != s->w || rp->height != s->h || !depth_ok(s->d)) {
         logmsg("DRI3: unsupported pixmap (%ux%u, depth %u, %u planes)", s->w, s->h, s->d, rp->nfd);
         for (int i = 0; i < rp->nfd; i++) close(fds[i]);
         free(rp);
-        return COPY_UNAVAILABLE;
+        return unsupported(s);
     }
     NvtfpReq q = { .op = NVTFP_OP_SETUP, .id = (uint32_t)s->gp, .w = s->w, .h = s->h, .depth = s->d,
                    .stride = p_xcb_dri3_buffers_from_pixmap_strides(rp)[0],
@@ -283,7 +312,10 @@ static enum CopyResult gpu_setup(FakePixmap *s, GLXContext ctx) {
     free(rp);
     NvtfpRep r;
     if (!helper_call(&q, dmabuf, &r, &memfd)) return COPY_FAILED;
-    if (!r.ok || memfd < 0) { if (memfd >= 0) close(memfd); return COPY_UNAVAILABLE; }
+    if (r.status != NVTFP_OK || memfd < 0) {
+        if (memfd >= 0) close(memfd);
+        return r.status == NVTFP_RETRY ? retry_later(s) : unsupported(s);
+    }
 
     /* Import the shared memory into Steam's GLX context; restore its binding. */
     s->helper_gen = h_gen;
@@ -295,17 +327,22 @@ static enum CopyResult gpu_setup(FakePixmap *s, GLXContext ctx) {
     p_glCreateMemoryObjectsEXT(1, &s->gl_mem);
     p_glMemoryObjectParameterivEXT(s->gl_mem, GL_DEDICATED_MEMORY_OBJECT_EXT, &dedicated);
     p_glImportMemoryFdEXT(s->gl_mem, r.size, GL_HANDLE_TYPE_OPAQUE_FD_EXT, memfd);
-    int ok = p_glGetError() == GL_NO_ERROR;
-    if (!ok) close(memfd);          /* GL owns the fd only after a successful import */
-    if (ok) {
+    GLenum err = p_glGetError();
+    if (err != GL_NO_ERROR) close(memfd);   /* GL owns the fd only after a successful import */
+    else {
         p_glGenTextures(1, &s->gl_tex);
         p_glBindTexture(GL_TEXTURE_2D, s->gl_tex);
         p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_TILING_EXT, GL_OPTIMAL_TILING_EXT);
         p_glTexStorageMem2DEXT(GL_TEXTURE_2D, 1, GL_RGBA8, (GLsizei)s->w, (GLsizei)s->h, s->gl_mem, 0);
         p_glBindTexture(GL_TEXTURE_2D, (GLuint)saved);
-        ok = p_glGetError() == GL_NO_ERROR;
+        err = p_glGetError();
     }
-    if (!ok) { logmsg("GLX: memory import failed"); gpu_free(s); return COPY_UNAVAILABLE; }
+    if (err != GL_NO_ERROR) {
+        logmsg("GLX: memory import failed (0x%x)", err);
+        gpu_free(s);
+        return err == GL_OUT_OF_MEMORY ? retry_later(s) : unsupported(s);
+    }
+    s->retries = 0;
     return COPY_OK;
 }
 
@@ -345,7 +382,7 @@ static enum CopyResult copy_ready(FakePixmap *s, GLuint tex, int size_ok) {
     }
     NvtfpReq q = { .op = NVTFP_OP_COPY, .id = (uint32_t)s->gp };
     NvtfpRep r;
-    if (!helper_call(&q, -1, &r, NULL) || !r.ok) return COPY_FAILED;   /* helper: pixmap -> shared image, finished */
+    if (!helper_call(&q, -1, &r, NULL) || r.status != NVTFP_OK) return COPY_FAILED;   /* helper: pixmap -> shared image, finished */
 
     GLint ifmt = 0;
     if (size_ok) p_glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &ifmt);
@@ -361,16 +398,22 @@ static enum CopyResult copy_ready(FakePixmap *s, GLuint tex, int size_ok) {
     return late || r.late ? COPY_LATE : COPY_OK;
 }
 
+int gpu_usable(void) { return !opt.no_gpu && have.x11 && have.dri3 && have.gl_gpu; }
+
 enum CopyResult gpu_copy(FakePixmap *s, GLXContext ctx, GLuint tex, int size_ok) {
-    if (opt.no_gpu || !have.dri3 || !have.gl_gpu || s->gpu_state == GPU_UNSUPPORTED) return COPY_UNAVAILABLE;
+    if (!gpu_usable() || s->gpu_state == GPU_UNSUPPORTED) return COPY_UNAVAILABLE;
+    if (s->gpu_state == GPU_UNTRIED && s->retry_at > now_s()) return COPY_UNAVAILABLE;
     /* Second attempt: the helper died and a new one can be started at once. */
     for (int attempt = 0; attempt < 2; attempt++) {
         if (s->gpu_state == GPU_READY && (s->gl_ctx != ctx || h_sock < 0 || s->helper_gen != h_gen))
             gpu_free(s);
         if (s->gpu_state == GPU_UNTRIED) {
             enum CopyResult r = gpu_setup(s, ctx);
-            if (r == COPY_UNAVAILABLE) { s->gpu_state = GPU_UNSUPPORTED; return COPY_FAILED; }
-            if (r != COPY_OK) continue;
+            if (r == COPY_UNAVAILABLE) return r;
+            if (r != COPY_OK) {
+                if (h_ready) break;     /* the helper is fine, this pixmap is not */
+                continue;
+            }
         }
         enum CopyResult r = copy_ready(s, tex, size_ok);
         if (r != COPY_FAILED) return r;

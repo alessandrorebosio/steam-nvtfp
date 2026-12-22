@@ -109,17 +109,24 @@ typedef struct {
     GLXContext last_ctx;
     /* GPU path: shared image imported into context gl_ctx */
     enum GpuState gpu_state;
+    double retry_at;                /* GPU_UNTRIED: no new attempt before this time */
+    int retries;
     unsigned helper_gen;            /* helper instance that knows this pixmap */
     GLXContext gl_ctx;
     GLuint gl_mem, gl_tex;
     GLsync gl_sync;
+    int logged;                     /* a copy failure was reported */
 } FakePixmap;
+
+/* Pixmap depths both paths can copy (all 32 bits per pixel). */
+static inline int depth_ok(unsigned d) { return d == 24 || d == 30 || d == 32; }
 
 /* COPY_LATE: copied, but possibly before pending rendering finished; copy
  * again on the next bind even if nothing changes. */
 enum CopyResult { COPY_FAILED = 0, COPY_OK, COPY_LATE, COPY_UNAVAILABLE };
 
 /* ---------------- shim-gpu.c ---------------- */
+int gpu_usable(void);               /* enabled, and everything it needs was found */
 enum CopyResult gpu_copy(FakePixmap *s, GLXContext ctx, GLuint tex, int size_ok);
 void gpu_free(FakePixmap *s);
 void gpu_context_created(GLXContext ctx, GLXContext share);
@@ -127,4 +134,5 @@ void gpu_context_current(GLXContext ctx);    /* delete what was left behind in c
 void gpu_context_destroyed(GLXContext ctx);  /* forget ctx */
 
 /* ---------------- shim-cpu.c ---------------- */
+int cpu_usable(void);
 enum CopyResult cpu_copy(FakePixmap *s, int size_ok);
