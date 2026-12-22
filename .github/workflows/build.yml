@@ -9,6 +9,7 @@ jobs:
     steps:
       - run: pacman -Syu --noconfirm --needed base-devel git vulkan-headers vulkan-icd-loader libglvnd mesa libxcb libx11 libxdamage libxfixes libxext shellcheck
       - uses: actions/checkout@v4
-      - run: make CFLAGS="-O2 -Wall -Wextra -Werror"
+      - run: make CFLAGS="-O2 -Wall -Wextra -Werror" all build-tests
       - run: make test-games
       - run: shellcheck -x install.sh uninstall.sh steam-launcher-nvtfp tests/*.sh
+      - run: runuser -u nobody -- make test-install    # install.sh refuses to run as root
