@@ -210,6 +210,41 @@ static void test_contexts(void) {
     expect("after the other context was destroyed", px(0, 0), GREEN);
 }
 
+/* Contexts that share objects: what we created in one that goes away must be
+ * freed while the others live on. */
+static int textures_alive(void) {
+    int n = 0;
+    for (GLuint i = 1; i < 4096; i++) n += glIsTexture(i);
+    return n;
+}
+
+static void test_shared(void) {
+    GLXContext (*create_ctx)(Display *, XVisualInfo *, GLXContext, Bool) = gpa("glXCreateContext");
+    void (*destroy_ctx)(Display *, GLXContext) = gpa("glXDestroyContext");
+    Pixmap a = new_pixmap(64, 64, 24, RGB(RED));
+    int before = textures_alive();
+    for (int i = 0; i < 10; i++) {
+        GLXPixmap g = create_pm(dpy, NULL, a, NULL);
+        GLXContext other = create_ctx(dpy, vi, ctx, True);
+        glXMakeCurrent(dpy, win, other);
+        GLuint t = new_texture();
+        bind_pm(dpy, g, 0, NULL);
+        expect("bind in a shared context", px(0, 0), RED);
+        glDeleteTextures(1, &t);
+        glXMakeCurrent(dpy, i % 2 ? win : None, i % 2 ? ctx : NULL);
+        destroy_ctx(dpy, other);
+        glXMakeCurrent(dpy, win, ctx);
+        destroy_pm(dpy, g);
+    }
+    /* what was freed with no context current goes at the next bind */
+    GLXPixmap g = create_pm(dpy, NULL, a, NULL);
+    GLuint t = new_texture();
+    bind_pm(dpy, g, 0, NULL);
+    destroy_pm(dpy, g);
+    glDeleteTextures(1, &t);
+    expect("no textures left behind", (unsigned)textures_alive(), (unsigned)before);
+}
+
 /* More pixmap sizes than cached buffers, and pixel store state that would
  * break an upload. */
 static void test_sizes(void) {
@@ -242,6 +277,7 @@ int main(int argc, char **argv) {
         { "copy", test_copy }, { "alpha", test_alpha }, { "skip", test_skip }, { "thread", test_thread },
         { "restart", test_restart }, { "signals", test_signals }, { "contexts", test_contexts },
         { "sizes", test_sizes }, { "depth8", test_depth8 },
+        { "shared", test_shared },
     };
     for (size_t i = 0; argc > 1 && i < sizeof(tests) / sizeof(tests[0]); i++) {
         if (strcmp(argv[1], tests[i].name) != 0) continue;

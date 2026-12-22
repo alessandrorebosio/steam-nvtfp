@@ -122,6 +122,7 @@ enum CopyResult { COPY_FAILED = 0, COPY_OK, COPY_LATE, COPY_UNAVAILABLE };
 /* ---------------- shim-gpu.c ---------------- */
 enum CopyResult gpu_copy(FakePixmap *s, GLXContext ctx, GLuint tex, int size_ok);
 void gpu_free(FakePixmap *s);
+void gpu_context_created(GLXContext ctx, GLXContext share);
 void gpu_context_current(GLXContext ctx);    /* delete what was left behind in ctx */
 void gpu_context_destroyed(GLXContext ctx);  /* forget ctx */
 

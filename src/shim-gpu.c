@@ -174,8 +174,39 @@ static int helper_call(const NvtfpReq *q, int fd_send, NvtfpRep *r, int *fd_recv
 /* Objects can only be deleted while their context is current. What is freed
  * at any other time waits here until it is. */
 #define MAX_ORPHANS 256
-typedef struct { GLXContext ctx; GLuint tex, mem; GLsync sync; } GlObjects;
-static GlObjects g_orphans[MAX_ORPHANS];
+typedef struct { unsigned group; GLuint tex, mem; GLsync sync; } GlObjects;
+static GlObjects g_orphans[MAX_ORPHANS];    /* group 0 = free */
+
+/* Contexts that share objects have the same group. The objects live as long
+ * as any context of the group, and any of them can delete them. */
+static struct CtxGroup { GLXContext ctx; unsigned group; } *g_ctxs;
+static size_t g_nctxs;
+
+static struct CtxGroup *ctx_find(GLXContext ctx) {
+    for (size_t i = 0; i < g_nctxs; i++) if (g_ctxs[i].ctx == ctx) return &g_ctxs[i];
+    return NULL;
+}
+
+/* Group of a context, a new one if we did not see its creation. 0: no memory. */
+static unsigned ctx_group(GLXContext ctx) {
+    static unsigned next = 1;
+    struct CtxGroup *c = ctx_find(ctx);
+    if (c) return c->group;
+    c = realloc(g_ctxs, (g_nctxs + 1) * sizeof(*c));
+    if (!c) return 0;
+    g_ctxs = c;
+    g_ctxs[g_nctxs++] = (struct CtxGroup){ ctx, next };
+    return next++;
+}
+
+void gpu_context_created(GLXContext ctx, GLXContext share) {
+    unsigned group = share ? ctx_group(share) : 0;
+    ctx_group(ctx);
+    struct CtxGroup *c = ctx_find(ctx);
+    if (c && group) c->group = group;
+}
+
+static int g_norphans;
 
 static void gl_objects_delete(const GlObjects *o) {
     if (o->sync) p_glDeleteSync(o->sync);
@@ -184,22 +215,36 @@ static void gl_objects_delete(const GlObjects *o) {
 }
 
 static void gl_objects_release(FakePixmap *s) {
-    GlObjects o = { s->gl_ctx, s->gl_tex, s->gl_mem, s->gl_sync };
+    GLXContext cur = p_glXGetCurrentContext(), ctx = s->gl_ctx;
+    GlObjects o = { ctx ? ctx_group(ctx) : 0, s->gl_tex, s->gl_mem, s->gl_sync };
     s->gl_ctx = NULL; s->gl_tex = s->gl_mem = 0; s->gl_sync = NULL;
-    if (!o.ctx) return;
-    if (p_glXGetCurrentContext() == o.ctx) { gl_objects_delete(&o); return; }
-    for (int i = 0; i < MAX_ORPHANS; i++)
-        if (!g_orphans[i].ctx) { g_orphans[i] = o; return; }
+    if (!ctx) return;
+    if (cur == ctx || (cur && o.group && ctx_group(cur) == o.group)) { gl_objects_delete(&o); return; }
+    for (int i = 0; i < MAX_ORPHANS && o.group; i++)
+        if (!g_orphans[i].group) { g_orphans[i] = o; g_norphans++; return; }
+    logmsg("too many GL objects waiting for their context: some memory is lost");
 }
 
 void gpu_context_current(GLXContext ctx) {
-    for (int i = 0; i < MAX_ORPHANS; i++)
-        if (g_orphans[i].ctx == ctx) { gl_objects_delete(&g_orphans[i]); g_orphans[i].ctx = NULL; }
+    if (!g_norphans) return;
+    unsigned group = ctx_group(ctx);
+    for (int i = 0; i < MAX_ORPHANS && group; i++) {
+        if (g_orphans[i].group != group) continue;
+        gl_objects_delete(&g_orphans[i]);
+        g_orphans[i].group = 0;
+        g_norphans--;
+    }
 }
 
 void gpu_context_destroyed(GLXContext ctx) {
+    struct CtxGroup *c = ctx_find(ctx);
+    if (!c) return;
+    unsigned group = c->group;
+    *c = g_ctxs[--g_nctxs];
+    for (size_t i = 0; i < g_nctxs; i++) if (g_ctxs[i].group == group) return;
+    /* the last context of the group: the driver frees its objects */
     for (int i = 0; i < MAX_ORPHANS; i++)
-        if (g_orphans[i].ctx == ctx) g_orphans[i].ctx = NULL;
+        if (g_orphans[i].group == group) { g_orphans[i].group = 0; g_norphans--; }
 }
 
 void gpu_free(FakePixmap *s) {

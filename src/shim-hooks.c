@@ -91,6 +91,9 @@ static struct {
     GLXPixmap (*CreatePixmap)(Display *, GLXFBConfig, Pixmap, const int *);
     void (*DestroyPixmap)(Display *, GLXPixmap);
     void (*DestroyGLXPixmap)(Display *, GLXPixmap);
+    GLXContext (*CreateContext)(Display *, XVisualInfo *, GLXContext, Bool);
+    GLXContext (*CreateNewContext)(Display *, GLXFBConfig, int, GLXContext, Bool);
+    GLXContext (*CreateContextAttribsARB)(Display *, GLXFBConfig, GLXContext, Bool, const int *);
     void (*DestroyContext)(Display *, GLXContext);
     void (*QueryDrawable)(Display *, GLXDrawable, int, unsigned int *);
     void (*BindTexImageEXT)(Display *, GLXDrawable, int, const int *);
@@ -226,6 +229,29 @@ static void my_glXDestroyGLXPixmap(Display *dpy, GLXPixmap gp) {
     if (!free_fake(gp) && REAL(DestroyGLXPixmap)) real.DestroyGLXPixmap(dpy, gp);
 }
 
+/* Contexts created with a share list own GL objects together with it. */
+static GLXContext context_created(GLXContext ctx, GLXContext share) {
+    if (ctx) {
+        pthread_mutex_lock(&g_io);
+        gpu_context_created(ctx, share);
+        pthread_mutex_unlock(&g_io);
+    }
+    return ctx;
+}
+
+static GLXContext my_glXCreateContext(Display *dpy, XVisualInfo *vis, GLXContext share, Bool direct) {
+    return context_created(REAL(CreateContext) ? real.CreateContext(dpy, vis, share, direct) : NULL, share);
+}
+
+static GLXContext my_glXCreateNewContext(Display *dpy, GLXFBConfig cfg, int type, GLXContext share, Bool direct) {
+    return context_created(REAL(CreateNewContext) ? real.CreateNewContext(dpy, cfg, type, share, direct) : NULL, share);
+}
+
+static GLXContext my_glXCreateContextAttribsARB(Display *dpy, GLXFBConfig cfg, GLXContext share, Bool direct, const int *attr) {
+    return context_created(real.CreateContextAttribsARB ?
+                           real.CreateContextAttribsARB(dpy, cfg, share, direct, attr) : NULL, share);
+}
+
 /* A later context may get the same address: forget everything tied to it. */
 static void my_glXDestroyContext(Display *dpy, GLXContext ctx) {
     if (ctx) {
@@ -324,6 +350,9 @@ static void *hook_sym(const char *name, void *found) {
     HOOK(CreatePixmap, my_glXCreatePixmap)
     HOOK(DestroyPixmap, my_glXDestroyPixmap)
     HOOK(DestroyGLXPixmap, my_glXDestroyGLXPixmap)
+    HOOK(CreateContext, my_glXCreateContext)
+    HOOK(CreateNewContext, my_glXCreateNewContext)
+    if (found) { HOOK(CreateContextAttribsARB, my_glXCreateContextAttribsARB) }
     HOOK(DestroyContext, my_glXDestroyContext)
     HOOK(BindTexImageEXT, my_glXBindTexImageEXT)
     HOOK(ReleaseTexImageEXT, my_glXReleaseTexImageEXT)
