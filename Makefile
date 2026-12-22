@@ -10,7 +10,7 @@ SHIM   := $(BUILD)/steamwebhelper-nv-tfp-vk.so
 HELPER := $(BUILD)/nvtfp-helper
 BENCH  := $(BUILD)/bench/steamwebhelper
 
-.PHONY: all install uninstall test test-games build-tests bench clean
+.PHONY: all install uninstall test test-games test-install build-tests bench clean
 
 all: $(SHIM) $(HELPER)
 
@@ -67,6 +67,10 @@ build-tests: all $(GAME_TESTS) $(T)/gl/steamwebhelper $(T)/flaky-helper $(BENCH)
 
 test-games: $(SHIM) $(GAME_TESTS)
 	tests/no-gpu.sh
+
+# install.sh and uninstall.sh, in a temporary home.
+test-install: all
+	tests/install.sh
 
 # 5120x1440 full-pixmap updates, GPU path vs CPU fallback.
 bench: all $(BENCH)

@@ -29,6 +29,15 @@ if ! systemctl --user cat steam-launcher.service >/dev/null 2>&1; then
     echo "but it only takes effect with a gamescope-session that starts Steam through it." >&2
 fi
 
+# Our launcher repeats the arguments of the stock one: notice when they change.
+STOCK_LAUNCHER=${STOCK_LAUNCHER:-/usr/lib/steamos/steam-launcher}
+if [[ -r $STOCK_LAUNCHER ]]; then
+    while read -r arg; do
+        grep -qE -- "[( ]${arg}[ )]" steam-launcher-nvtfp ||
+            echo "Warning: $STOCK_LAUNCHER uses $arg, which steam-launcher-nvtfp does not pass." >&2
+    done < <(grep -F 'steamargs=(' "$STOCK_LAUNCHER" | grep -oE -- '-[a-z][a-z0-9-]*')
+fi
+
 # Replace files by renaming, so a running Steam keeps the version it has loaded.
 put() { # source destination mode
     install -Dm"$3" "$1" "$2.tmp"
