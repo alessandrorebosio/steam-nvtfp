@@ -26,11 +26,12 @@
 #include <GL/gl.h>
 #include <GL/glext.h>
 #include <GL/glx.h>
+#include "nvtfp-proto.h"
 
 /* ---------------- functions looked up at run time, as p_<name> ---------------- */
 #define X11_FUNCS(F) F(XGetGeometry) F(XDefaultVisual) F(XDefaultScreen) F(XSync) F(XSetErrorHandler) \
     F(XOpenDisplay) F(XDisplayString) F(XPending) F(XNextEvent) F(XFree)
-#define XEXT_FUNCS(F) F(XShmQueryExtension) F(XShmCreateImage) F(XShmAttach) F(XShmDetach) F(XShmGetImage)
+#define XEXT_FUNCS(F) F(XShmCreateImage) F(XShmAttach) F(XShmDetach) F(XShmGetImage)
 #define X11XCB_FUNCS(F) F(XGetXCBConnection)
 #define DRI3_FUNCS(F) F(xcb_dri3_buffers_from_pixmap) F(xcb_dri3_buffers_from_pixmap_reply) \
     F(xcb_dri3_buffers_from_pixmap_reply_fds) F(xcb_dri3_buffers_from_pixmap_strides) \
@@ -67,7 +68,6 @@ void *real_sym(const char *name);   /* the next definition after this library, o
 
 /* Options from the environment: unset, "" and "0" mean off. */
 extern struct Options { int stats, no_cpu, no_gpu, no_damage; } opt;
-int env_set(const char *name);
 void logmsg(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 double now_s(void);                 /* monotonic */
 

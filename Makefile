@@ -2,7 +2,6 @@
 # Everything installs into the user's home. Nothing here needs root.
 # PREFIX, LIBDIR, BINDIR and UNITDIR are passed on to the scripts; their defaults are in paths.sh.
 
-CC     ?= gcc
 CFLAGS ?= -O2 -Wall -Wextra
 BUILD  := build
 T      := $(BUILD)/test

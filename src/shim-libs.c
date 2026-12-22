@@ -90,11 +90,6 @@ void init_libs(void) {
     pthread_once(&once, load_libs);
 }
 
-int env_set(const char *name) {
-    const char *v = getenv(name);
-    return v && *v && strcmp(v, "0") != 0;
-}
-
 void logmsg(const char *fmt, ...) {
     char buf[512];
     va_list ap;
