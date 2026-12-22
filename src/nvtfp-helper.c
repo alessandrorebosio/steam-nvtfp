@@ -124,7 +124,7 @@ typedef struct {
     EGLImage img; GLuint src_tex, dst_tex, mem, fbo[2];
     VkImage vimg; VkDeviceMemory vmem;
 } Obj;
-#define MAX_OBJ 256
+#define MAX_OBJ NVTFP_MAX_PIXMAPS
 static Obj objs[MAX_OBJ];
 
 static Obj *find(uint32_t id) {

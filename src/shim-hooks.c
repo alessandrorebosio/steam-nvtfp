@@ -118,7 +118,7 @@ static int native_tfp(Display *dpy, int screen) {
  * g_io serializes everything that talks to the X server, the helper or GL.
  * g_lock only protects the table, so that lookups never wait for a copy.
  * Entries change with both held; order: g_io, then g_lock. */
-#define MAX_PM 256
+#define MAX_PM NVTFP_MAX_PIXMAPS
 #define TEX_SLOTS 1024
 static FakePixmap g_pms[MAX_PM];
 static pthread_mutex_t g_io = PTHREAD_MUTEX_INITIALIZER;
@@ -185,6 +185,8 @@ static GLXPixmap my_glXCreatePixmap(Display *dpy, GLXFBConfig cfg, Pixmap pm, co
         if (guard_end(pd)) ok = 0;
         FakePixmap *s = NULL;
         for (int i = 0; i < MAX_PM && !s; i++) if (!g_pms[i].in_use) s = &g_pms[i];
+        if (!ok || !w || !h) logmsg("cannot read the size of pixmap 0x%lx", pm);
+        else if (!s) logmsg("more than %d pixmaps in use: pixmap 0x%lx refused", MAX_PM, pm);
         if (ok && w && h && s) {
             Damage dmg = damage_create(pd, pm);
             pthread_mutex_lock(&g_lock);
