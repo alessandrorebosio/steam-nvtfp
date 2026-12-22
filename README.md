@@ -64,6 +64,8 @@ Other details:
 - **XDamage**, on a private X connection, skips the copy when a pixmap has not changed since the last bind. Steam rarely rebinds an unchanged pixmap (well under 1% of binds in Gaming Mode), so this is a safety net more than a speed-up.
 - The helper waits (bounded, 50 ms) for Xwayland's pending GPU writes by polling the dma-buf before copying. If they take longer, the pixmap is copied again on the next bind.
 - If the GPU path cannot be set up for a pixmap, the shim falls back to the original CPU copy, unless `NVTFP_NO_CPU=1`.
+- The helper starts in the background: until it is ready, pixmaps are copied by the CPU.
+- If the helper runs out of GPU memory for a pixmap, the GPU path is tried again after 1, 2, 4... 32 s.
 - If the helper dies or stops answering, it is restarted and pixmaps are set up again; after 6 failures in a row the GPU path is disabled until Steam restarts.
 - The helper receives an environment without `LD_PRELOAD` and without implicit Vulkan layers (overlays), uses the same GPU as Steam, and exits when Steam's web helper exits.
 - If the driver starts advertising `GLX_EXT_texture_from_pixmap` itself, the library leaves everything to the driver and says so in the log.
@@ -89,7 +91,7 @@ In Gaming Mode at 5120x1440: 110 to 180 binds per second, all on the GPU path, w
 | | Current version | Earlier version, [reported by 60plus](https://github.com/ValveSoftware/steam-for-linux/issues/13372#issuecomment-7636202116) | Version not stated, [reported by Aisakachan](https://github.com/alessandrorebosio/steam-nvtfp/issues/1) |
 |---|---|---|---|
 | Distribution | CachyOS | SteamOS | Bazzite (Fedora Atomic) |
-| Kernel | 7.3.8 | not reported | 7.3.6 |
+| Kernel | 7.3.9 | not reported | 7.3.6 |
 | GPU | RTX 4070 Super | RTX 5060 | RTX 2080 Ti |
 | Driver | nvidia-open 620.85.02 | NVIDIA 620.73.04 | NVIDIA 620.85.02 |
 | gamescope | 3.17.0 | 3.17.1, with patches from their project | not reported |
@@ -152,13 +154,15 @@ journalctl --user -u steam-launcher -f | grep nvtfp
 
 On Bazzite, use `-u 'gamescope-session-plus@*'` instead of `-u steam-launcher`.
 
-You should see `GPU helper ready`. The Steam log line `GLX_EXT_texture_from_pixmap extension unavailable` should be gone. Failures are always logged. With `NVTFP_STATS=1` there is also a line like `last 5 s: binds=750 (150/s) skip=0 gpu=750 cpu=0 fail=0` every 5 seconds.
+You should see `GPU helper ready`. The Steam log line `GLX_EXT_texture_from_pixmap extension unavailable` should be gone. Failures are always logged, once per pixmap. With `NVTFP_STATS=1` there is also a line like `last 5 s: binds=750 (150/s) skip=0 gpu=750 cpu=0 fail=0` every 5 seconds.
 
 ### Test
 
 `make test` runs small programs named `steamwebhelper` with the library preloaded and checks the copied pixels, on the GPU path and on the CPU fallback: updates, alpha, restarting a killed helper, signals, threads and several GL contexts. It needs a running X server (Xwayland) on an NVIDIA GPU. `make bench` measures full 5120x1440 updates on both paths.
 
 `make test-games` checks that games are not affected (a hook library preloaded after the shim must still resolve `dlsym(RTLD_NEXT)` correctly, and with `SteamAppId` set the shim must remove itself from `LD_PRELOAD`) and that the library activates only where it should. It needs no GPU or X server.
+
+`make test-install` runs the installer and the uninstaller in a temporary home.
 
 ## Uninstall
 
@@ -167,6 +171,8 @@ On Bazzite, first delete `~/.config/environment.d/50-nvtfp.conf` and restart the
 ```bash
 make uninstall
 ```
+
+It refuses to run while a `STEAMCMD` setting still points to the launcher (`./uninstall.sh --force` overrides that).
 
 Or, without the repository, remove the override (this alone disables the workaround):
 
@@ -195,7 +201,7 @@ Set them in `~/.local/bin/steam-launcher-nvtfp`. Unset, empty and `0` mean off.
 - **It is an `LD_PRELOAD` hack on a closed-source binary.** Any Steam client update can change how `steamwebhelper` uses GLX and break it. In the worst case Steam fails to start: uninstall as described above.
 - **Games.** Steam passes `LD_PRELOAD` on to the games it starts. The library keeps out of their way in two steps: in any process where Steam has set `SteamAppId` or `SteamGameId` (the game and its launch chain: reaper, Proton, the runtime container) it removes itself from `LD_PRELOAD`, so the game's own processes start without it; and where it is still loaded, its `dlsym` replacement resolves `dlsym(RTLD_NEXT, …)` from the real caller, so hook libraries loaded after it (Steam overlay, MangoHud) do not get their own function back. Earlier versions did neither, which could crash games at start. 32-bit processes print `wrong ELF class: ELFCLASS64` and ignore the library. Anti-cheat software may still object to an unknown preload in the launch chain: if a game misbehaves, uninstall and compare.
 - **Tested on very few setups** (see above).
-- **If the GPU path fails, popups use the slower CPU copy** and menus may stutter. The log says why.
+- **If the GPU path fails, popups use the slower CPU copy** and menus may stutter. The log says so once per pixmap.
 - **It is not an official fix.** The real fix belongs to NVIDIA (expose `GLX_EXT_texture_from_pixmap` under Xwayland) or to Valve (import pixmaps through DRI3/dma-buf without depending on that extension). Remove this workaround once either ships.
 
 ## Repository layout
@@ -213,7 +219,7 @@ steam-launcher-nvtfp    launcher used by the systemd override (template)
 systemd/nvtfp.conf      override for steam-launcher.service (template)
 paths.sh                install locations, shared by install.sh and uninstall.sh
 tests/                  functional tests, benchmark and game-safety tests
-docs/                   the comment posted upstream, and images
+docs/img/               images for this README
 ```
 
 ## Contributing
